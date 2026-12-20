@@ -168,22 +168,28 @@ export function createTerrainTexture() {
 }
 
 // Chevron curve-warning sign texture (black/amber Italian alpine marker)
-export function createChevronTexture() {
+export function createChevronTexture(dir = 'right') {
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#17191d';
+  ctx.fillStyle = '#14171c';
   ctx.fillRect(0, 0, 128, 128);
-  ctx.strokeStyle = '#f4a34c';
+  ctx.strokeStyle = '#f5a638';
   ctx.lineWidth = 22;
   ctx.lineCap = 'square';
   ctx.beginPath();
-  ctx.moveTo(42, 18);
-  ctx.lineTo(94, 64);
-  ctx.lineTo(42, 110);
+  if (dir === 'left') {
+    ctx.moveTo(86, 18);
+    ctx.lineTo(34, 64);
+    ctx.lineTo(86, 110);
+  } else {
+    ctx.moveTo(42, 18);
+    ctx.lineTo(94, 64);
+    ctx.lineTo(42, 110);
+  }
   ctx.stroke();
-  ctx.strokeStyle = '#d8dce2';
+  ctx.strokeStyle = '#e6eaf0';
   ctx.lineWidth = 6;
   ctx.strokeRect(4, 4, 120, 120);
   const tex = new THREE.CanvasTexture(c);

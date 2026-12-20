@@ -297,7 +297,8 @@ export const QUALITY_PRESETS = {
 export const MODES = {
   free: { label: 'Free Ride', desc: 'Cruise or push solo from alpine lake to coast.' },
   race: { label: 'Road Race', desc: 'Battle 5 MotoGP rivals down the full 12 km pass.' },
-  time: { label: 'Time Trial', desc: 'Chase your ghost bike for a clean pass record.' }
+  time: { label: 'Time Trial', desc: 'Chase your ghost bike for a clean pass record.' },
+  traffic: { label: 'Traffic', desc: 'Weave through oncoming & cruising pass traffic!' }
 };
 
 export const DEFAULT_SETTINGS = {

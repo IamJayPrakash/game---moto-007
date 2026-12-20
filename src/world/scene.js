@@ -363,9 +363,18 @@ export class WorldScene {
         const px = this.route.px[i], py = this.route.py[i], pz = this.route.pz[i];
         const rx = this.route.rx[i], rz = this.route.rz[i];
         const bk = Math.sin(this.route.bank[i]);
+        const curvAbs = Math.abs(this.route.curv[i]);
+        // Curvature-safe skirt width prevents terrain mesh from ever folding across tight hairpins!
+        const safeMax = Math.max(14, Math.min(95, 0.58 / Math.max(0.004, curvAbs)));
+        const insideSide = this.route.curv[i] > 0 ? -1 : 1;
 
         for (let k = 0; k < cols; k++) {
-          const off = offsets[k];
+          let off = offsets[k];
+          if (Math.sign(off) === insideSide && Math.abs(off) > safeMax) {
+            off = insideSide * safeMax;
+          } else if (Math.abs(off) > 48 && curvAbs > 0.0032) {
+            off = Math.sign(off) * Math.min(Math.abs(off), Math.max(24, safeMax));
+          }
           const wx = px + rx * off;
           const wz = pz + rz * off;
           let wy = py + Math.min(Math.max(off, -hw), hw) * bk;
@@ -374,25 +383,22 @@ export class WorldScene {
           if (dist > 0.2) {
             const side = Math.sign(off);
             const ridge = Math.sin(s * 0.011 + side * 0.8) * Math.cos(s * 0.0043);
-            const noise = (seeded(i * 1.37 + k * 7.1) - 0.5) * 2.2;
-            // Left side rises into alpine cliff walls; right side drops into scenic valley!
+            const noise = (seeded(i * 1.37 + k * 7.1) - 0.5) * 2.0;
+            // Cap slope rise on tight bends so a wall never hides/blocks the road ahead
+            const riseCap = curvAbs > 0.0032 ? 12 : 42;
             if (stageIdx === 3) {
-              // Canyon / Val di Rocca: steep rock walls both sides
-              wy += Math.pow(dist * 0.11, 1.35) * 7.5 + noise * Math.min(1, dist / 20);
+              wy += Math.min(riseCap, Math.pow(dist * 0.11, 1.3) * 6.2) + noise * Math.min(1, dist / 20);
             } else if (stageIdx === 5) {
-              // Coastal descent: slopes down gently toward the sea on the right
               wy += side < 0
-                ? Math.pow(dist * 0.075, 1.2) * 5.0 + noise
+                ? Math.min(riseCap, Math.pow(dist * 0.075, 1.18) * 4.6) + noise
                 : -Math.min(dist * 0.48, Math.max(0, py - this.route.seaY - 1.5)) + noise * 0.5;
             } else if (side < 0) {
-              // Mountain rock slope rising left
-              wy += Math.pow(dist * 0.095, 1.3) * (6.2 + ridge * 2.4) + noise;
+              wy += Math.min(riseCap, Math.pow(dist * 0.09, 1.25) * (5.5 + ridge * 2.0)) + noise;
             } else {
-              // Scenic valley drop-off right
-              wy -= Math.pow(dist * 0.08, 1.22) * (4.6 - ridge * 1.8) - noise * 0.7;
+              wy -= Math.pow(dist * 0.08, 1.2) * (4.6 - ridge * 1.6) - noise * 0.6;
             }
-            if (k === 4 || k === 5) wy -= 0.08;
-            if (k === 3 || k === 6) wy = py - 0.15;
+            if (k === 4 || k === 5) wy = py - 0.1;
+            if (k === 3 || k === 6) wy = py - 0.22;
           }
 
           tPos.push(wx, wy, wz);
@@ -550,7 +556,9 @@ export class WorldScene {
     const reflectorMatrices = [];
     const lampMatrices = [];
     const lampGlowPositions = [];
-    const chevronMatrices = [];
+    const chevronLeftMatrices = [];
+    const chevronRightMatrices = [];
+    const chevronPostMatrices = [];
     const houseWallMatrices = [];
     const houseRoofMatrices = [];
     const tunnelGlowPositions = [];
@@ -582,14 +590,23 @@ export class WorldScene {
         }
       }
 
-      // Curve warning chevrons on outside of sharp bends
-      if (Math.abs(curv) > 0.0031 && i % 4 === 0) {
-        const outside = curv > 0 ? 1 : -1;
-        dummy.position.set(px + rx * (hw + 1.55) * outside, py + 1.18, pz + rz * (hw + 1.55) * outside);
-        dummy.rotation.set(0, heading + (outside > 0 ? -0.15 : Math.PI + 0.15), 0);
+      // Curve warning chevrons aligned directly on the guardrail line facing oncoming rider!
+      if (Math.abs(curv) > 0.0030 && i % 4 === 0) {
+        const bendingLeft = curv > 0; // +curv bends LEFT (CCW), outside is RIGHT (+1)
+        const outside = bendingLeft ? 1 : -1;
+        const cx = px + rx * (hw + 0.90) * outside;
+        const cz = pz + rz * (hw + 0.90) * outside;
+        dummy.position.set(cx, py + 1.22, cz);
+        dummy.rotation.set(0, heading, 0); // +Z face points squarely toward approaching rider!
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        chevronMatrices.push(dummy.matrix.clone());
+        if (bendingLeft) chevronLeftMatrices.push(dummy.matrix.clone());
+        else chevronRightMatrices.push(dummy.matrix.clone());
+
+        dummy.position.set(cx, py + 0.64, cz);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        chevronPostMatrices.push(dummy.matrix.clone());
       }
 
       // Val di Rocca stone tunnel gallery warm ceiling light points
@@ -766,11 +783,11 @@ export class WorldScene {
       );
     }
 
-    // Val di Rocca stone tunnel gallery arch shell
+    // Val di Rocca lit stone tunnel gallery (warm ambient interior so NEVER dark/blocked!)
     const tPos = [];
     const tIdx = [];
-    const tR = ROAD_HALF_WIDTH + 1.4;
-    const segs = 10;
+    const tR = ROAD_HALF_WIDTH + 2.15;
+    const segs = 12;
     const iT0 = Math.floor(6850 / this.route.step);
     const iT1 = Math.floor(7250 / this.route.step);
     for (let i = iT0; i <= iT1; i += 2) {
@@ -779,7 +796,7 @@ export class WorldScene {
       for (let k = 0; k <= segs; k++) {
         const ang = (k / segs) * Math.PI;
         const offX = -Math.cos(ang) * tR;
-        const offY = Math.sin(ang) * 6.9;
+        const offY = Math.sin(ang) * 7.8;
         tPos.push(px + rx * offX, py + offY, pz + rz * offX);
       }
       if (i + 2 <= iT1) {
@@ -797,7 +814,12 @@ export class WorldScene {
     tunGeo.computeVertexNormals();
     const tunMesh = new THREE.Mesh(
       tunGeo,
-      new THREE.MeshStandardMaterial({ color: 0x3b383d, roughness: 0.94, side: THREE.DoubleSide })
+      new THREE.MeshStandardMaterial({
+        color: 0x6c6564,
+        emissive: 0x2c2219,
+        roughness: 0.88,
+        side: THREE.DoubleSide
+      })
     );
     this.scene.add(tunMesh);
 
@@ -808,12 +830,26 @@ export class WorldScene {
       rockMatrices
     );
 
-    // Curve chevrons
-    if (chevronMatrices.length) {
+    // Guardrail-aligned curve chevrons (left & right arrows always face oncoming rider!)
+    if (chevronLeftMatrices.length) {
       makeInst(
-        new THREE.BoxGeometry(0.95, 0.95, 0.08),
-        new THREE.MeshBasicMaterial({ map: createChevronTexture() }),
-        chevronMatrices
+        new THREE.BoxGeometry(0.92, 0.78, 0.06),
+        new THREE.MeshBasicMaterial({ map: createChevronTexture('left') }),
+        chevronLeftMatrices
+      );
+    }
+    if (chevronRightMatrices.length) {
+      makeInst(
+        new THREE.BoxGeometry(0.92, 0.78, 0.06),
+        new THREE.MeshBasicMaterial({ map: createChevronTexture('right') }),
+        chevronRightMatrices
+      );
+    }
+    if (chevronPostMatrices.length) {
+      makeInst(
+        new THREE.BoxGeometry(0.08, 1.05, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0x67707a, roughness: 0.65, metalness: 0.5 }),
+        chevronPostMatrices
       );
     }
 

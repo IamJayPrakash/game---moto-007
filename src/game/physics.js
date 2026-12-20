@@ -318,7 +318,9 @@ export class RivalAI {
   }
 
   reset() {
-    this.s = 36 + this.index * 9;
+    // Tight staggered MotoGP starting grid clearly visible ahead of the player (player s = 26)!
+    this.s = 32 + this.index * 5.2;
+    this.baseLane = (this.index % 2 === 0 ? -1 : 1) * (1.25 + (this.index % 3) * 0.6);
     this.d = this.baseLane;
     this.speed = 0;
     this.lean = 0;
@@ -336,24 +338,26 @@ export class RivalAI {
     const cur = this.route.sample(this.s, this.sampleBuf);
     const curvAhead = Math.max(Math.abs(look.curv), Math.abs(cur.curv));
 
-    // Brake realistically into tight hairpins
-    let targetSpeed = (290 / 3.6) * this.skill;
-    if (curvAhead > 0.0045) targetSpeed *= 0.56;
-    else if (curvAhead > 0.003) targetSpeed *= 0.74;
-    else if (curvAhead > 0.0018) targetSpeed *= 0.88;
+    // Fair, exciting MotoGP pack pace (215–255 km/h straights, braking realistically for bends)
+    let targetSpeed = (242 / 3.6) * this.skill;
+    if (curvAhead > 0.0045) targetSpeed *= 0.52;
+    else if (curvAhead > 0.003) targetSpeed *= 0.70;
+    else if (curvAhead > 0.0018) targetSpeed *= 0.85;
 
-    // Gentle rubber-banding keeps races close & exciting!
+    // Smart pack rubber-banding keeps rivals visibly racing wheel-to-wheel!
     const gap = this.s - playerS;
-    if (gap > 220) targetSpeed *= 0.84;
-    else if (gap < -180) targetSpeed *= 1.12;
+    if (gap > 160) targetSpeed *= 0.60;
+    else if (gap > 90) targetSpeed *= 0.76;
+    else if (gap < -120) targetSpeed *= 1.18;
+    else if (gap < -60) targetSpeed *= 1.07;
 
     const diff = targetSpeed - this.speed;
     if (diff > 0) {
-      this.speed += Math.min(diff, 13.5 * dt);
+      this.speed += Math.min(diff, 9.8 * dt);
       this.brake = Math.max(0, this.brake - dt * 5);
       this.pitch += (0.04 - this.pitch) * Math.min(1, dt * 6);
     } else {
-      this.speed += Math.max(diff, -20.0 * dt);
+      this.speed += Math.max(diff, -18.0 * dt);
       this.brake = Math.min(1, Math.abs(diff) / 14);
       this.pitch += (-0.07 - this.pitch) * Math.min(1, dt * 8);
     }
