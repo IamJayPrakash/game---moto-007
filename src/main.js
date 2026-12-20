@@ -51,7 +51,7 @@ audio.onTrackChange = (name, _on, fmMode) => {
 };
 
 // Player bike state
-let playerSpec = BIKES[settings.bikeId] || BIKES[0];
+let playerSpec = BIKES.find((b) => b.id === settings.bikeId) || BIKES[0];
 audio.setBikeSpec(playerSpec);
 const bike = new BikePhysics(route, playerSpec);
 let playerRig = createBikeRig(playerSpec, { lite: false });

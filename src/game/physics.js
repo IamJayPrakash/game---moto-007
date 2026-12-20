@@ -184,7 +184,7 @@ export class BikePhysics {
 
     // Crisp spring-damper lean transition (counter-steering feel!)
     const stiffness = (this.speed > 20 ? 36 : 28) * spec.turnRate;
-    const damping = 10.5;
+    const damping = 10.5 * (spec.stability || 1.0);
     const leanAcc = (targetLean - this.lean) * stiffness - this.leanVel * damping;
     this.leanVel += leanAcc * dt;
     this.lean += this.leanVel * dt;
