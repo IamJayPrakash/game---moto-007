@@ -391,7 +391,9 @@ export class MotoAudio {
       this.padBus.connect(padFlt); padFlt.connect(this.musicGain);
       this.musicGain.connect(this.comp);
 
-      this.padOscs = MUSIC_TRACKS[0].progression[0].pad.slice(0, 3).map((f, idx) => {
+      const firstChord = MUSIC_TRACKS[0].progression[0];
+      const initPad = firstChord.pad || [firstChord.root * 2, firstChord.root * 3, firstChord.root * 4];
+      this.padOscs = initPad.slice(0, 3).map((f, idx) => {
         const o = ctx.createOscillator();
         o.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
         o.frequency.value = f;
@@ -404,8 +406,9 @@ export class MotoAudio {
 
       this.initialized = true;
       this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled);
-    } catch {
+    } catch (err) {
       this.initialized = false;
+      console.error('Audio init failed:', err);
     }
   }
 
@@ -480,6 +483,8 @@ export class MotoAudio {
     const barCycle = Math.floor(this.stepIndex / 32);
 
     if (step === 0) {
+      const targetPad = track.style === 'punjabi_dhol' ? 0.08 : track.style === 'desi_flute' ? 0.14 : 0.24;
+      if (this.padBus) this.padBus.gain.setTargetAtTime(targetPad, now, 0.25);
       for (let i = 0; i < this.padOscs.length; i++) {
         const pArr = chord.pad || [chord.root * 2, chord.root * 3, chord.root * 4];
         this.padOscs[i].frequency.setTargetAtTime(pArr[i % pArr.length], now, 0.22);

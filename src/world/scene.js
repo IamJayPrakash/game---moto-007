@@ -710,62 +710,78 @@ export class WorldScene {
     }
   }
 
-  /** Iconic Cable-Stayed & Stone Viaduct Highway Bridges spanning scenic valleys! */
+  /** Iconic Cable-Stayed Highway Bridges — spline-aligned to the exact curve & slope of the road! */
   _initBridges() {
     const concreteMat = new THREE.MeshStandardMaterial({ color: 0xb4b0a8, roughness: 0.78, metalness: 0.12 });
     const pylonMat = new THREE.MeshStandardMaterial({ color: 0xe6e0d4, roughness: 0.62, metalness: 0.18 });
-    const cableMat = new THREE.LineBasicMaterial({ color: 0xd8dee6, transparent: true, opacity: 0.72 });
+    const cableMat = new THREE.LineBasicMaterial({ color: 0xdce4ee, transparent: true, opacity: 0.78 });
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffb347 });
     const hw = ROAD_HALF_WIDTH;
 
-    const buildCableBridge = (sCenter, halfSpan = 85) => {
+    const buildCableBridge = (sCenter, halfSpan = 72) => {
       const pt = this.route.sample(sCenter);
       const group = new THREE.Group();
-      group.position.set(pt.x, pt.y, pt.z);
-      group.rotation.y = pt.heading;
-
-      // Twin tall sculptural H-pylons flanking highway deck!
       const towerH = 34;
-      const sideX = hw + 1.45;
-      for (const sx of [-sideX, sideX]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(1.15, towerH + 22, 1.85), pylonMat);
-        leg.position.set(sx, towerH * 0.5 - 11, 0);
+      const sideX = hw + 1.55; // safely OUTSIDE guardrail (+0.85 m) & shoulder!
+      const anchorX = hw + 0.88; // EXACT outer guardrail line!
+
+      // Twin tall sculptural H-pylons flanking highway deck in exact world coordinates
+      const pylonL = new THREE.Vector3(pt.x - pt.rx * sideX, pt.y, pt.z - pt.rz * sideX);
+      const pylonR = new THREE.Vector3(pt.x + pt.rx * sideX, pt.y, pt.z + pt.rz * sideX);
+      const cPts = [];
+
+      for (const [side, base] of [[-1, pylonL], [1, pylonR]]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(1.15, towerH + 26, 1.85), pylonMat);
+        leg.position.set(base.x, base.y + towerH * 0.5 - 13, base.z);
+        leg.rotation.y = pt.heading;
         const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), beaconMat);
-        beacon.position.set(sx, towerH + 0.5, 0);
+        beacon.position.set(base.x, base.y + towerH + 0.5, base.z);
         group.add(leg, beacon);
 
-        // Fan of taut diagonal suspension cables anchoring cleanly along bridge deck sides!
-        const cPts = [];
+        // Every cable bottom anchor samples the EXACT curved & sloped road guardrail edge!
         for (let k = 1; k <= 6; k++) {
-          const zOff = (k / 6) * halfSpan * 0.85;
-          const yTop = towerH - (k - 1) * 1.65;
-          cPts.push(new THREE.Vector3(sx, yTop, 0), new THREE.Vector3(sx, 0.9, zOff));
-          cPts.push(new THREE.Vector3(sx, yTop, 0), new THREE.Vector3(sx, 0.9, -zOff));
+          const dist = (k / 6) * halfSpan * 0.88;
+          const yTop = base.y + towerH - (k - 1) * 1.65;
+          for (const dir of [-1, 1]) {
+            const ap = this.route.sample(Math.max(0, Math.min(this.route.length, sCenter + dir * dist)));
+            const bankDy = anchorX * Math.sin(ap.bank || 0) * side;
+            cPts.push(
+              new THREE.Vector3(base.x, yTop, base.z),
+              new THREE.Vector3(ap.x + ap.rx * anchorX * side, ap.y + bankDy + 0.82, ap.z + ap.rz * anchorX * side)
+            );
+          }
         }
-        const cGeo = new THREE.BufferGeometry().setFromPoints(cPts);
-        group.add(new THREE.LineSegments(cGeo, cableMat));
       }
 
-      // Cross-beams framing sky above the highway!
-      const crossTop = new THREE.Mesh(new THREE.BoxGeometry(sideX * 2 + 1.15, 1.4, 1.6), pylonMat);
-      crossTop.position.set(0, towerH - 2.2, 0);
-      const crossMid = new THREE.Mesh(new THREE.BoxGeometry(sideX * 2 + 1.15, 1.1, 1.4), concreteMat);
-      crossMid.position.set(0, 11.5, 0);
+      // Crisp diagonal cable fan geometry
+      group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cPts), cableMat));
+
+      // Overhead cross-beams spanning strictly between left & right pylon legs (11.5 m+ clearance!)
+      const crossSpan = sideX * 2 + 1.15;
+      const crossTop = new THREE.Mesh(new THREE.BoxGeometry(crossSpan, 1.4, 1.6), pylonMat);
+      crossTop.position.set(pt.x, pt.y + towerH - 2.2, pt.z);
+      crossTop.rotation.y = pt.heading;
+      const crossMid = new THREE.Mesh(new THREE.BoxGeometry(crossSpan, 1.1, 1.4), concreteMat);
+      crossMid.position.set(pt.x, pt.y + 11.5, pt.z);
+      crossMid.rotation.y = pt.heading;
       group.add(crossTop, crossMid);
 
-      // Decorative concrete parapet piers dropping down into the gorge below
-      for (const zP of [-halfSpan * 0.65, halfSpan * 0.65]) {
-        const pier = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 1.4, 28, 2.2), concreteMat);
-        pier.position.set(0, -14.8, zP);
+      // Side-edge concrete support piers strictly BELOW the sloping asphalt (top = pp.y - 1.6 m -> ZERO road clipping!)
+      for (const dir of [-1, 1]) {
+        const pp = this.route.sample(Math.max(0, Math.min(this.route.length, sCenter + dir * halfSpan * 0.62)));
+        const pierH = 28;
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 1.2, pierH, 2.2), concreteMat);
+        pier.position.set(pp.x, pp.y - 1.6 - pierH * 0.5, pp.z);
+        pier.rotation.y = pp.heading;
         group.add(pier);
       }
       this.scene.add(group);
     };
 
-    // Visible right ahead after starting Mirror Lake, mid-pass Lake Overlook, and Stone Canyon!
-    buildCableBridge(320, 72);
-    buildCableBridge(1460, 88);
-    buildCableBridge(6420, 92);
+    // Straightest scenic spans: visible ahead from start line, Lake Overlook, and Stone Canyon!
+    buildCableBridge(560, 72);
+    buildCableBridge(1200, 84);
+    buildCableBridge(6150, 88);
   }
 
   _initInstancedScenery() {
