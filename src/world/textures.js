@@ -316,3 +316,112 @@ export function createCheckerTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+// High-craft procedural Italian alpine spruce/pine branching foliage card (Strada-style, zero download!)
+export function createPineFoliageTexture() {
+  const w = 256;
+  const h = 320;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+
+  // Tapered dark bark trunk extending straight down into the terrain
+  const tGrad = ctx.createLinearGradient(w / 2 - 9, 0, w / 2 + 9, 0);
+  tGrad.addColorStop(0, '#5a3f2d');
+  tGrad.addColorStop(0.5, '#332318');
+  tGrad.addColorStop(1, '#1b120d');
+  ctx.fillStyle = tGrad;
+  ctx.beginPath();
+  ctx.moveTo(w / 2 - 12, h);
+  ctx.lineTo(w / 2 - 3, 30);
+  ctx.lineTo(w / 2 + 3, 30);
+  ctx.lineTo(w / 2 + 12, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Overlapping downward-drooping feathered pine boughs (warm sunset left, cool twilight right!)
+  const tiers = 16;
+  for (let t = 0; t < tiers; t++) {
+    const f = t / (tiers - 1);
+    const y = 26 + f * (h - 94);
+    const span = 14 + Math.pow(f, 0.85) * 98;
+    const sprays = 14 + Math.floor(f * 28);
+
+    for (let s = 0; s < sprays; s++) {
+      const r1 = hash(t * 31.7 + s * 7.3);
+      const r2 = hash(t * 17.1 + s * 13.9);
+      const side = (s / (sprays - 1)) * 2 - 1;
+      const bx = w / 2 + side * span * (0.20 + r1 * 0.85);
+      const by = y + Math.abs(side) * (10 + f * 18) + (r2 - 0.5) * 16;
+
+      const lit = side < 0 ? 1.0 - Math.abs(side) * 0.22 : 0.62;
+      const rr = Math.floor((34 + r1 * 28) * lit + (side < -0.35 ? 24 : 0));
+      const gg = Math.floor((62 + r2 * 40) * lit + (side < -0.35 ? 10 : 0));
+      const bb = Math.floor((42 + r1 * 20) * (side > 0.2 ? 1.15 : 0.9));
+      ctx.fillStyle = `rgba(${rr},${gg},${bb},0.98)`;
+
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(side * (0.35 + r2 * 0.35));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 12 + r1 * 14, 5.5 + r2 * 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Organic needle-tuft edge spikes
+  for (let i = 0; i < 420; i++) {
+    const f = hash(i * 2.13);
+    const y = 24 + f * (h - 90);
+    const span = 12 + Math.pow(f, 0.85) * 96;
+    const x = w / 2 + (hash(i * 5.77) * 2 - 1) * span;
+    const warm = x < w / 2 - 16;
+    ctx.strokeStyle = warm ? 'rgba(92, 118, 66, 0.95)' : 'rgba(24, 44, 32, 0.95)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (hash(i * 9.1) - 0.5) * 14, y + 6 + hash(i * 3.7) * 8);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// High-craft procedural Mediterranean Tuscan Cypress foliage card
+export function createCypressFoliageTexture() {
+  const w = 160;
+  const h = 320;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = '#38271b';
+  ctx.fillRect(w / 2 - 7, h - 78, 14, 78);
+
+  for (let i = 0; i < 460; i++) {
+    const f = hash(i * 3.41);
+    const y = 16 + f * (h - 72);
+    const profile = Math.sin(Math.pow(f, 0.78) * Math.PI) * 44 + 6;
+    const side = hash(i * 7.19) * 2 - 1;
+    const x = w / 2 + side * profile * (0.25 + hash(i * 11.3) * 0.78);
+    const warm = side < -0.25;
+    const rr = warm ? 64 + Math.floor(hash(i * 2.1) * 28) : 28 + Math.floor(hash(i * 4.1) * 18);
+    const gg = warm ? 84 + Math.floor(hash(i * 5.1) * 32) : 52 + Math.floor(hash(i * 6.1) * 22);
+    const bb = warm ? 42 + Math.floor(hash(i * 8.1) * 16) : 36 + Math.floor(hash(i * 9.1) * 14);
+    ctx.fillStyle = `rgba(${rr},${gg},${bb},0.98)`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 7 + hash(i * 1.7) * 9, 10 + hash(i * 2.9) * 12, side * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

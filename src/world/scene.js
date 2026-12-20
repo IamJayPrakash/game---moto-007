@@ -7,7 +7,9 @@ import {
   createChevronTexture,
   createBannerTexture,
   createCheckerTexture,
-  createVillaWallTexture
+  createVillaWallTexture,
+  createPineFoliageTexture,
+  createCypressFoliageTexture
 } from './textures.js';
 
 function seeded(n) {
@@ -282,6 +284,16 @@ export class WorldScene {
       mesh.frustumCulled = false;
       this.mountainGroup.add(mesh);
     }
+    // Continuous distant valley floor plane beneath mountain ridges so there is NEVER empty air!
+    const floorGeo = new THREE.PlaneGeometry(2400, 2400);
+    floorGeo.rotateX(-Math.PI / 2);
+    this.valleyFloor = new THREE.Mesh(
+      floorGeo,
+      new THREE.MeshBasicMaterial({ color: 0x262530, fog: true })
+    );
+    this.valleyFloor.frustumCulled = false;
+    this.scene.add(this.valleyFloor);
+
     this.scene.add(this.mountainGroup);
   }
 
@@ -655,12 +667,9 @@ export class WorldScene {
     const dummy = new THREE.Object3D();
     const glowTex = createGlowTexture('rgba(255,222,168,1)', 'rgba(255,152,65,0.48)');
 
-    // 1. Multi-tier Alpine Pines, Mediterranean Cypresses, Italian Villas, Tunnel & Delineators
-    const pineBotMatrices = [];
-    const pineMidMatrices = [];
-    const pineTopMatrices = [];
-    const pineTrunkMatrices = [];
-    const cypressMatrices = [];
+    // 1. Crossed alpha-cutout botanical Pine & Cypress foliage cards + Villas + Tunnel + Delineators
+    const pineCardMatrices = [];
+    const cypressCardMatrices = [];
     const rockMatrices = [];
     const postMatrices = [];
     const reflectorMatrices = [];
@@ -783,34 +792,19 @@ export class WorldScene {
           if (Math.abs(rawDist) > safeMax - 2.5 || Math.abs(effOff) < hw + 6.5) continue;
           const wx = px + rx * effOff;
           const wz = pz + rz * effOff;
-          // Embed roots slightly (-0.75m) into slope so even sloped sides sit 100% solid!
-          const wy = gY - 0.75;
-
-          const sc = 0.78 + seeded(i * 8.3 + side * 3.1) * 0.95;
-          if (stageIdx === 2 || stageIdx === 5) {
-            dummy.position.set(wx, wy + 3.6 * sc, wz);
-            dummy.rotation.set(0, r * Math.PI * 2, 0);
-            dummy.scale.set(sc * 0.8, sc * 1.4, sc * 0.8);
-            dummy.updateMatrix();
-            cypressMatrices.push(dummy.matrix.clone());
-          } else {
-            dummy.rotation.set(0, r * Math.PI * 2, 0);
-            dummy.position.set(wx, wy + 1.0 * sc, wz);
+          // Embed roots deeply (-1.65m) into slope so even steep chords NEVER show gaps or floating trunks!
+          const wy = gY - 1.65;
+          const sc = 0.85 + seeded(i * 8.3 + side * 3.1) * 0.95;
+          const cardH = stageIdx === 2 || stageIdx === 5 ? 11.2 * sc : 10.6 * sc;
+          const baseYaw = r * Math.PI * 2;
+          // 2 crossed perpendicular planes per tree = lush 3D volume from EVERY angle at tiny GPU cost!
+          for (let p = 0; p < 2; p++) {
+            dummy.position.set(wx, wy + cardH * 0.5, wz);
+            dummy.rotation.set(0, baseYaw + p * (Math.PI / 2), 0);
             dummy.scale.set(sc, sc, sc);
             dummy.updateMatrix();
-            pineTrunkMatrices.push(dummy.matrix.clone());
-            dummy.position.set(wx, wy + 2.8 * sc, wz);
-            dummy.scale.set(sc * 1.05, sc * 0.85, sc * 1.05);
-            dummy.updateMatrix();
-            pineBotMatrices.push(dummy.matrix.clone());
-            dummy.position.set(wx, wy + 4.7 * sc, wz);
-            dummy.scale.set(sc * 0.82, sc * 0.78, sc * 0.82);
-            dummy.updateMatrix();
-            pineMidMatrices.push(dummy.matrix.clone());
-            dummy.position.set(wx, wy + 6.4 * sc, wz);
-            dummy.scale.set(sc * 0.56, sc * 0.72, sc * 0.56);
-            dummy.updateMatrix();
-            pineTopMatrices.push(dummy.matrix.clone());
+            if (stageIdx === 2 || stageIdx === 5) cypressCardMatrices.push(dummy.matrix.clone());
+            else pineCardMatrices.push(dummy.matrix.clone());
           }
         }
       }
@@ -889,33 +883,39 @@ export class WorldScene {
       this.scene.add(bPts);
     }
 
-    // 3-tier organic Alpine Pines with subtle per-instance color variation (0 extra draw calls!)
-    const tintTree = (mesh, hexBase, spread = 0.2) => {
+    // Photorealistic botanical Alpine Pines (alpha-cutout crossed foliage cards — 2 triangles per card!)
+    const tintTree = (mesh, hexBase, spread = 0.24) => {
       const c = new THREE.Color();
       for (let i = 0; i < mesh.count; i++) {
         c.setHex(hexBase);
-        const s = 0.86 + seeded(i * 4.71 + hexBase) * spread;
-        c.multiplyScalar(s);
+        c.multiplyScalar(0.84 + seeded(i * 4.71 + hexBase) * spread);
         mesh.setColorAt(i, c);
       }
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     };
-    tintTree(makeInst(new THREE.ConeGeometry(2.8, 3.6, 7), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }), pineBotMatrices), 0x243f2c, 0.28);
-    tintTree(makeInst(new THREE.ConeGeometry(2.5, 3.4, 7), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.90 }), pineMidMatrices), 0x2e4e34, 0.28);
-    tintTree(makeInst(new THREE.ConeGeometry(2.2, 3.2, 7), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }), pineTopMatrices), 0x3b6040, 0.28);
-    makeInst(new THREE.CylinderGeometry(0.24, 0.40, 2.4, 5), new THREE.MeshStandardMaterial({ color: 0x3e2d22, roughness: 0.95 }), pineTrunkMatrices);
+    const pineTex = createPineFoliageTexture();
+    const pineMat = new THREE.MeshStandardMaterial({
+      map: pineTex,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 0.88,
+      metalness: 0.0
+    });
+    if (pineCardMatrices.length) {
+      tintTree(makeInst(new THREE.PlaneGeometry(8.5, 10.6), pineMat, pineCardMatrices), 0xdbe6d8, 0.28);
+    }
 
-    // Organic Mediterranean Cypresses (smooth spindle silhouette with color variation)
-    if (cypressMatrices.length) {
-      tintTree(
-        makeInst(
-          new THREE.CapsuleGeometry(0.95, 4.4, 5, 7),
-          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }),
-          cypressMatrices
-        ),
-        0x314a2f,
-        0.30
-      );
+    // Photorealistic Mediterranean Tuscan Cypresses
+    if (cypressCardMatrices.length) {
+      const cyTex = createCypressFoliageTexture();
+      const cyMat = new THREE.MeshStandardMaterial({
+        map: cyTex,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
+        roughness: 0.88,
+        metalness: 0.0
+      });
+      tintTree(makeInst(new THREE.PlaneGeometry(5.6, 11.2), cyMat, cypressCardMatrices), 0xe2e4d0, 0.28);
     }
 
     // Italian hillside villas (warm stucco walls + glowing windows + pitched terracotta roofs!)
@@ -1173,6 +1173,9 @@ export class WorldScene {
     this.skyUniforms.uTime.value = time;
     this.sky.position.copy(camera.position);
     this.mountainGroup.position.set(camera.position.x, playerPos.y - 12, camera.position.z);
+    if (this.valleyFloor) {
+      this.valleyFloor.position.set(camera.position.x, playerPos.y - 38, camera.position.z);
+    }
 
     // Follow player with directional key + cool rim light
     const sd = this.skyUniforms.uSunDir.value;
@@ -1190,12 +1193,12 @@ export class WorldScene {
       this.beaconMat.opacity = pulse;
     }
 
-    // Stream/cull road chunks around player distance
-    const ahead = this.qualityPreset.viewAhead;
-    const behind = this.qualityPreset.viewBehind;
+    // Generous road/terrain chunk window so ZERO distant trees ever float over hidden land!
+    const ahead = this.qualityPreset.viewAhead + 480;
+    const behind = this.qualityPreset.viewBehind + 160;
     for (let i = 0; i < this.chunks.length; i++) {
       const ch = this.chunks[i];
-      ch.group.visible = ch.sEnd >= playerS - behind - 60 && ch.sStart <= playerS + ahead + 120;
+      ch.group.visible = ch.sEnd >= playerS - behind && ch.sStart <= playerS + ahead;
     }
 
     // Update smoke particle pool
