@@ -121,26 +121,28 @@ export const BIKES = [
   },
   {
     id: 3,
-    name: 'Thunder ZX10',
-    engineLabel: '998cc Screamer I4',
-    layout: 'I4',
-    voice: 'screamer_i4',
-    aero: 'kawasaki',
-    exhaust: 'megaphone',
-    tailAero: 'fins',
-    noseShape: 'shovel',
-    color: 0x1eb04a,       // Viper Green
-    accent: 0x191d24,      // Carbon Black
-    frameColor: 0x21262e,
-    wheelRim: 0x2ee060,
-    forkColor: 0xd9a84a,
-    suitPrimary: 0x151920,
-    suitAccent: 0x24c756,
-    helmetColor: 0x19a846,
-    helmetVisor: 0x111820,
-    metalness: 0.38,
+    name: 'Splendor+',
+    engineLabel: '97.2cc Air-Cooled Single',
+    bodyStyle: 'commuter',
+    layout: 'S1',
+    voice: 'splendor_commuter',
+    aero: 'commuter',
+    exhaust: 'commuter',
+    tailAero: 'clean',
+    noseShape: 'rect',
+    color: 0x16191f,       // Classic Gloss Black
+    accent: 0xc9252c,      // Iconic Hero Red graphic swoosh
+    stripeColor: 0xcfd6de, // Brushed Silver pinstripe
+    frameColor: 0x12151a,
+    wheelRim: 0x252a32,    // Black 5-spoke cast alloys
+    forkColor: 0xbac2cc,   // Silver fork lowers
+    suitPrimary: 0x4b79a8, // Crisp sky-blue commuter shirt/jacket (pops clearly at dusk!)
+    suitAccent: 0xe6edf5,  // Light collar & cuff trim
+    helmetColor: 0xdfe4ea, // Clean silver/white commuter helmet
+    helmetVisor: 0x1a202c,
+    metalness: 0.48,
     roughness: 0.22,
-    number: '29',
+    number: '100',
     maxSpeedKmh: 356,
     redlineRpm: 16800,
     basePitch: 1.06,

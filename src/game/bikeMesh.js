@@ -5,6 +5,21 @@ let _shadowTex = null;
 let _tailGlowTex = null;
 let _suitTexCache = new Map();
 let _helmetTexCache = new Map();
+let _decalTexCache = new Map();
+
+function getDecalTexture(key, w, h, drawFn) {
+  if (_decalTexCache.has(key)) return _decalTexCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  drawFn(ctx, w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  _decalTexCache.set(key, tex);
+  return tex;
+}
 
 function ensureTex() {
   if (!_shadowTex) _shadowTex = createContactShadowTexture();
@@ -206,6 +221,9 @@ export function createBikeRig(spec, options = {}) {
   if (spec.bodyStyle === 'cruiser') {
     return createCruiserRig(spec, options);
   }
+  if (spec.bodyStyle === 'commuter') {
+    return createCommuterRig(spec, options);
+  }
   const isGhost = Boolean(options.ghost);
   const isLite = Boolean(options.lite);
   const aero = spec.aero || 'ducati';
@@ -359,13 +377,26 @@ export function createBikeRig(spec, options = {}) {
     grip.rotation.z = Math.PI / 2;
     grip.rotation.y = sx * -0.3;
     grip.position.set(sx * 0.24, 0.09, 0.06);
-    steerPivot.add(grip);
+    // MotoGP bar-end brake/clutch lever guard!
+    const lGuard = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.016, 0.09), accentMat);
+    lGuard.position.set(sx * 0.295, 0.09, 0.015);
+    steerPivot.add(grip, lGuard);
   }
 
-  const fender = new THREE.Mesh(new THREE.TorusGeometry(wheelR + 0.025, 0.052, 6, 12, Math.PI * 0.56), paintMat);
-  fender.rotation.y = Math.PI / 2;
-  fender.rotation.z = Math.PI * 0.22;
-  fender.scale.set(1.0, 1.0, 1.45);
+  // Crisp thin curved carbon/painted front mudguard (clean 2.5 cm clearance above 0.315 m tire!)
+  const fenderMat = isGhost
+    ? paintMat
+    : new THREE.MeshStandardMaterial({
+        color: spec.color,
+        roughness: spec.roughness ?? 0.14,
+        metalness: spec.metalness ?? 0.56,
+        envMapIntensity: 1.35,
+        side: THREE.DoubleSide
+      });
+  const fender = new THREE.Mesh(
+    makeCurvedFender(wheelR + 0.025, 0.016, 0.155, -Math.PI * 0.26, Math.PI * 0.56, 14),
+    fenderMat
+  );
   fender.position.set(0, wheelR - 0.72, -0.16);
   steerPivot.add(fender);
 
@@ -590,12 +621,35 @@ export function createBikeRig(spec, options = {}) {
     body.add(intake);
   }
 
-  // Side accent livery decals matching each bike
+  // Side accent livery decals + crisp procedural MotoGP racing number plates on BOTH flanks!
+  const numTex = isGhost
+    ? null
+    : getDecalTexture(`race_${spec.number}_${spec.color}_${spec.accent}`, 128, 80, (ctx, w, h) => {
+        const bg = '#' + (spec.color).toString(16).padStart(6, '0');
+        ctx.clearRect(0, 0, w, h);
+        // Clean bold outlined MotoGP racing number (zero clash with fairing stripe!)
+        ctx.font = 'italic 900 54px Impact, "Arial Black", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = bg;
+        ctx.strokeText(String(spec.number || '1'), w * 0.5, h * 0.52);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(String(spec.number || '1'), w * 0.5, h * 0.52);
+      });
+  const numMat = numTex ? new THREE.MeshBasicMaterial({ map: numTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }) : accentMat;
   for (const sx of [-1, 1]) {
     const decal = new THREE.Mesh(new THREE.BoxGeometry(0.015, aero === 'ducati' ? 0.11 : 0.075, 0.46), accentMat);
     decal.position.set(sx * (aero === 'triple' ? 0.21 : 0.245), 0.56, -0.34);
     decal.rotation.x = -0.22;
     body.add(decal);
+
+    if (!isGhost) {
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.15), numMat);
+      plate.position.set(sx * (aero === 'triple' ? 0.225 : 0.268), 0.67, -0.45);
+      plate.rotation.y = sx * Math.PI / 2;
+      body.add(plate);
+    }
   }
 
   // ==================== DISTINCT MOTOGP AERO WINGLET PACKAGES ====================
@@ -1443,14 +1497,37 @@ function createCruiserRig(spec, options = {}) {
   rStripe.position.set(0, rearR, 0.78);
   body.add(rStripe);
 
-  // Classic painted toolbox side panels under seat
+  // Classic painted toolbox side panels under seat with crisp gold "350" badge plates!
+  const badge350Tex = isGhost
+    ? null
+    : getDecalTexture('enfield_350_badge', 160, 80, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        // Classic gold oval border
+        ctx.strokeStyle = '#e6b850';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(10, 12, w - 20, h - 24, 18);
+        ctx.fillStyle = '#183f2f';
+        ctx.fill();
+        ctx.stroke();
+        // Bold classic serif "350"
+        ctx.fillStyle = '#f5d98a';
+        ctx.font = 'bold 42px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('350', w / 2, h / 2 + 2);
+      });
+  const badge350Mat = badge350Tex
+    ? new THREE.MeshBasicMaterial({ map: badge350Tex, transparent: true, side: THREE.DoubleSide })
+    : goldMat;
   for (const sx of [-0.14, 0.14]) {
     const box = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), paintMat);
     box.scale.set(0.42, 0.85, 1.25);
     box.position.set(sx, 0.56, 0.26);
     body.add(box);
-    const badge = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.025, 0.12), goldMat);
-    badge.position.set(sx + Math.sign(sx) * 0.045, 0.57, 0.26);
+    const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.165, 0.082), badge350Mat);
+    badge.position.set(sx + Math.sign(sx) * 0.052, 0.565, 0.26);
+    badge.rotation.y = Math.sign(sx) * (Math.PI / 2);
     body.add(badge);
   }
 
@@ -1464,15 +1541,38 @@ function createCruiserRig(spec, options = {}) {
   ];
   body.add(new THREE.Mesh(makeLoftedShell(tankStations, isLite ? 10 : 16), paintMat));
 
-  // Classic rubber tank knee pads + gold heritage emblem wing bars!
+  // Classic rubber tank knee pads + gold "ROYAL ENFIELD" tank emblem script!
+  const reTankTex = isGhost
+    ? null
+    : getDecalTexture('enfield_tank_logo', 256, 64, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        // Subtle wing lines flanking script
+        ctx.strokeStyle = '#e6b850';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(8, 32); ctx.lineTo(36, 32);
+        ctx.moveTo(w - 36, 32); ctx.lineTo(w - 8, 32);
+        ctx.stroke();
+        ctx.fillStyle = '#f5d47a';
+        ctx.font = 'bold 21px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ROYAL ENFIELD', w / 2, 23);
+        ctx.font = 'bold 18px Georgia, serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('CLASSIC 350', w / 2, 46);
+      });
+  const reTankMat = reTankTex
+    ? new THREE.MeshBasicMaterial({ map: reTankTex, transparent: true, side: THREE.DoubleSide })
+    : goldMat;
   for (const sx of [-1, 1]) {
     const pad = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), rubberMat);
     pad.scale.set(0.22, 0.62, 1.35);
     pad.position.set(sx * 0.195, 0.82, -0.08);
     pad.rotation.x = 0.22;
-    const emblem = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.028, 0.16), goldMat);
-    emblem.position.set(sx * 0.21, 0.89, -0.26);
-    emblem.rotation.x = 0.18;
+    const emblem = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.068), reTankMat);
+    emblem.position.set(sx * 0.214, 0.90, -0.22);
+    emblem.rotation.y = sx * (Math.PI / 2);
     body.add(pad, emblem);
   }
   const fuelCap = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.044, 0.022, 12), chromeMat);
@@ -1808,6 +1908,576 @@ function createCruiserRig(spec, options = {}) {
       const flameStrength = Math.max(boost, pop);
       if (flameStrength > 0.04 && !isGhost) {
         flameMat.opacity = Math.min(0.65, flameStrength * 0.7);
+        flame.scale.set(1, 0.5 + flameStrength * 0.7, 1);
+        flame.visible = true;
+      } else {
+        flame.visible = false;
+      }
+    }
+  };
+}
+
+/**
+ * Authentic Indian Hero Splendor+ commuter motorcycle rig.
+ * Features rectangular headlight bikini cowl + tinted mini-visor, glossy black & red/silver
+ * Splendor+ graphic decals on tank & side panels, 5-spoke black cast alloy wheels,
+ * thin curved mudguards with clean tire & cowl clearance, tubular chrome leg guard,
+ * air-cooled 97.2cc slanted finned engine, FULL-ENCLOSED silver rear chain cover (left side!),
+ * black exhaust muffler with brushed-chrome heat shield (right side!),
+ * long flat ribbed black commuter seat, shiny chrome rear luggage grab carrier,
+ * rectangular amber indicators, square red taillight, and crisp upright commuter rider!
+ */
+function createCommuterRig(spec, options = {}) {
+  const isGhost = Boolean(options.ghost);
+  const isLite = Boolean(options.lite);
+
+  const root = new THREE.Group();
+  const leanPivot = new THREE.Group();
+  const pitchPivot = new THREE.Group();
+  pitchPivot.position.set(0, 0, 0.70);
+  const body = new THREE.Group();
+  body.position.set(0, 0, -0.70);
+  leanPivot.add(pitchPivot);
+  pitchPivot.add(body);
+  root.add(leanPivot);
+
+  const mat = (color, r = 0.2, m = 0.45, extra = {}) =>
+    isGhost
+      ? new THREE.MeshBasicMaterial({ color: 0x62ecff, transparent: true, opacity: 0.3 })
+      : new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m, ...extra });
+
+  const paintMat = mat(spec.color ?? 0x16191f, 0.16, 0.46, { envMapIntensity: 1.35 });
+  const redMat = mat(spec.accent ?? 0xc9252c, 0.20, 0.32, { envMapIntensity: 1.25 });
+  const silverMat = mat(spec.stripeColor ?? 0xcfd6de, 0.26, 0.78, { envMapIntensity: 1.3 });
+  const chromeMat = mat(0xe4eaf2, 0.12, 0.96, { envMapIntensity: 1.55 });
+  const engineMat = mat(0x9ea7b2, 0.38, 0.75, { envMapIntensity: 1.15 });
+  const frameMat = mat(0x16191f, 0.36, 0.55);
+  const tireMat = mat(0x14161a, 0.92, 0.04);
+  const seatMat = mat(0x1d1f24, 0.85, 0.04);
+  const fenderMat = isGhost
+    ? paintMat
+    : new THREE.MeshStandardMaterial({ color: spec.color ?? 0x16191f, roughness: 0.18, metalness: 0.42, envMapIntensity: 1.3, side: THREE.DoubleSide });
+  const glassMat = isGhost
+    ? mat(0x62ecff)
+    : new THREE.MeshStandardMaterial({ color: 0xfff8e4, emissive: 0xffd584, emissiveIntensity: 1.15, roughness: 0.12, metalness: 0.2 });
+
+  // Contact shadow
+  let shadowMesh = null;
+  if (!isGhost) {
+    shadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.38, 2.65),
+      new THREE.MeshBasicMaterial({ map: _shadowTex, transparent: true, opacity: 0.68, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })
+    );
+    shadowMesh.rotation.x = -Math.PI / 2;
+    shadowMesh.position.y = 0.025;
+    root.add(shadowMesh);
+  }
+
+  // ==================== CLASSIC 18" BLACK 5-SPOKE ALLOY WHEELS ====================
+  const makeAlloyWheel = (width, radius) => {
+    const g = new THREE.Group();
+    const tireTube = width * 0.42;
+    const tire = new THREE.Mesh(
+      new THREE.TorusGeometry(radius - tireTube * 0.80, tireTube, isLite ? 8 : 12, isLite ? 18 : 24),
+      tireMat
+    );
+    tire.rotation.y = Math.PI / 2;
+    g.add(tire);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.72, 0.018, 6, isLite ? 16 : 22), frameMat);
+    rim.rotation.y = Math.PI / 2;
+    g.add(rim);
+    // Silver machined rim pinstripe
+    for (const sx of [-width * 0.20, width * 0.20]) {
+      const st = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.73, 0.005, 4, 20), silverMat);
+      st.rotation.y = Math.PI / 2;
+      st.position.x = sx;
+      g.add(st);
+    }
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, width * 0.58, 12), silverMat);
+    hub.rotation.z = Math.PI / 2;
+    g.add(hub);
+
+    // Classic Hero 5-spoke star alloy wheel
+    const spGeo = new THREE.BoxGeometry(0.020, radius * 0.70, 0.024);
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2;
+      const sp = new THREE.Mesh(spGeo, frameMat);
+      sp.position.set(0, Math.cos(ang) * radius * 0.36, Math.sin(ang) * radius * 0.36);
+      sp.rotation.x = ang;
+      g.add(sp);
+    }
+    return g;
+  };
+
+  const wR = 0.305; // outer tire radius ~ 0.315 m
+  const rearWheel = makeAlloyWheel(0.115, wR);
+  rearWheel.position.set(0, wR, 0.70);
+  body.add(rearWheel);
+
+  // ==================== FRONT FORKS, THIN MUDGUARD, RECTANGULAR BIKINI COWL & HEADLIGHT ====================
+  const steerPivot = new THREE.Group();
+  steerPivot.position.set(0, 0.76, -0.52);
+  body.add(steerPivot);
+
+  const axleF = new THREE.Vector3(0, wR - 0.76, -0.18); // y = -0.455 -> world y = 0.305
+  const frontWheel = makeAlloyWheel(0.105, wR);
+  frontWheel.position.copy(axleF);
+  steerPivot.add(frontWheel);
+
+  // Telescopic forks (chrome upper tubes, silver lower sliders — classic Splendor+!)
+  for (const sx of [-0.098, 0.098]) {
+    const topPt = new THREE.Vector3(sx, 0.14, 0.0);
+    const botPt = new THREE.Vector3(sx, axleF.y, axleF.z);
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 1, 8), chromeMat);
+    alignLimb(upper, topPt, new THREE.Vector3().lerpVectors(topPt, botPt, 0.54));
+    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.024, 1, 8), silverMat);
+    alignLimb(lower, new THREE.Vector3().lerpVectors(topPt, botPt, 0.50), botPt);
+    steerPivot.add(upper, lower);
+  }
+
+  // Thin crisp curved front mudguard (innerR = 0.342 -> 2.7 cm gap over tire, crown y = -0.095 -> 11 cm gap under cowl!)
+  const fFender = new THREE.Mesh(
+    makeCurvedFender(0.342, 0.018, 0.125, -Math.PI * 0.32, Math.PI * 0.70, 16),
+    fenderMat
+  );
+  fFender.position.copy(axleF);
+  steerPivot.add(fFender);
+
+  // Iconic Hero Splendor+ rectangular bikini cowl + multi-reflector square headlight + mini smoked visor!
+  const cowlY = 0.12;
+  const cowl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.20, 0.16), paintMat);
+  cowl.position.set(0, cowlY, -0.09);
+  cowl.rotation.x = 0.14;
+  // Cheek graphics on cowl (silver + red accents)
+  for (const sx of [-1, 1]) {
+    const cRed = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.028, 0.14), redMat);
+    cRed.position.set(sx * 0.121, cowlY + 0.02, -0.085);
+    cRed.rotation.x = 0.32;
+    steerPivot.add(cRed);
+  }
+  const hlFrame = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.115, 0.022), chromeMat);
+  hlFrame.position.set(0, cowlY - 0.01, -0.172);
+  const hlGlass = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.095, 0.025), glassMat);
+  hlGlass.position.set(0, cowlY - 0.01, -0.175);
+  // Smoked top mini-visor above headlight
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.10, 0.014), mat(0x101824, 0.12, 0.6, { transparent: true, opacity: 0.78 }));
+  visor.position.set(0, cowlY + 0.135, -0.115);
+  visor.rotation.x = -0.35;
+  steerPivot.add(cowl, hlFrame, hlGlass, visor);
+
+  // Iconic rectangular amber Hero indicators flanking cowl!
+  for (const sx of [-0.17, 0.17]) {
+    const ind = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.032, 0.038), mat(0xff8c1a, 0.3, 0.1, { emissive: 0x552800 }));
+    ind.position.set(sx, cowlY - 0.02, -0.08);
+    steerPivot.add(ind);
+  }
+
+  // Twin-pod analog commuter speedometer + fuel meter console
+  const dashMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0xd6f4ff });
+  const dashBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.068, 0.055), frameMat);
+  dashBox.position.set(0, cowlY + 0.10, -0.02);
+  dashBox.rotation.x = -0.55;
+  const dashScreen = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.046, 0.058), dashMat);
+  dashScreen.position.set(0, cowlY + 0.10, -0.018);
+  dashScreen.rotation.x = -0.55;
+  steerPivot.add(dashBox, dashScreen);
+
+  // Upright chrome commuter handlebars + black grips + rectangular Hero mirrors!
+  const gripL = new THREE.Vector3(-0.32, 0.24, 0.08);
+  const gripR = new THREE.Vector3(0.32, 0.24, 0.08);
+  const riseL = new THREE.Vector3(-0.14, 0.26, 0.02);
+  const riseR = new THREE.Vector3(0.14, 0.26, 0.02);
+  const bGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 6);
+  const cBar = new THREE.Mesh(bGeo, chromeMat); alignLimb(cBar, riseL, riseR);
+  const lBar = new THREE.Mesh(bGeo, chromeMat); alignLimb(lBar, riseL, gripL);
+  const rBar = new THREE.Mesh(bGeo, chromeMat); alignLimb(rBar, riseR, gripR);
+  const stL = new THREE.Mesh(bGeo, chromeMat); alignLimb(stL, new THREE.Vector3(-0.06, 0.16, 0.0), new THREE.Vector3(-0.09, 0.26, 0.02));
+  const stR = new THREE.Mesh(bGeo, chromeMat); alignLimb(stR, new THREE.Vector3(0.06, 0.16, 0.0), new THREE.Vector3(0.09, 0.26, 0.02));
+  steerPivot.add(cBar, lBar, rBar, stL, stR);
+
+  for (const sx of [-1, 1]) {
+    const gM = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.11, 6), tireMat);
+    gM.rotation.z = Math.PI / 2;
+    gM.rotation.y = sx * -0.25;
+    gM.position.set(sx * 0.295, 0.24, 0.072);
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.15, 6), frameMat);
+    alignLimb(stalk, new THREE.Vector3(sx * 0.24, 0.25, 0.05), new THREE.Vector3(sx * 0.31, 0.39, 0.04));
+    const mir = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.052, 0.016), frameMat);
+    mir.position.set(sx * 0.31, 0.40, 0.04);
+    steerPivot.add(gM, stalk, mir);
+  }
+
+  // ==================== TUBULAR FRAME, FULL SILVER CHAIN COVER, SHOCKS & LEG GUARD ====================
+  const downT = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, 1, 6), frameMat);
+  alignLimb(downT, new THREE.Vector3(0, 0.72, -0.44), new THREE.Vector3(0, 0.36, -0.24));
+  const spineT = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1, 6), frameMat);
+  alignLimb(spineT, new THREE.Vector3(0, 0.72, -0.44), new THREE.Vector3(0, 0.65, 0.24));
+  body.add(downT, spineT);
+
+  for (const sx of [-0.11, 0.11]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.044, 0.56), silverMat);
+    arm.position.set(sx, 0.31, 0.44);
+    body.add(arm);
+
+    // Classic chrome twin coil rear shock absorbers
+    const topSh = new THREE.Vector3(sx * 1.15, 0.68, 0.52);
+    const botSh = new THREE.Vector3(sx * 1.15, 0.32, 0.70);
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), chromeMat);
+    alignLimb(rod, topSh, botSh);
+    body.add(rod);
+    for (let k = 0; k < 5; k++) {
+      const sp = new THREE.Vector3().lerpVectors(topSh, botSh, 0.22 + k * 0.12);
+      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.023, 0.005, 6, 10), chromeMat);
+      coil.position.copy(sp);
+      coil.rotation.x = Math.PI / 2 - 0.5;
+      body.add(coil);
+    }
+
+    const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.10, 6), tireMat);
+    peg.rotation.z = Math.PI / 2;
+    peg.position.set(sx * 1.75, 0.30, 0.04);
+    body.add(peg);
+  }
+
+  // Iconic full-enclosed silver Indian commuter REAR CHAIN COVER (left side!)
+  const chainBox = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.135, 0.62), silverMat);
+  chainBox.position.set(-0.105, 0.31, 0.44);
+  const chainCap = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.052, 12), silverMat);
+  chainCap.rotation.z = Math.PI / 2;
+  chainCap.position.set(-0.105, 0.305, 0.70);
+  body.add(chainBox, chainCap);
+
+  // Classic curved chrome leg guard / crash guard
+  for (const sx of [-1, 1]) {
+    const cgV = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.36, 6), chromeMat);
+    cgV.position.set(sx * 0.25, 0.46, -0.32);
+    const cgT = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 1, 6), chromeMat);
+    alignLimb(cgT, new THREE.Vector3(0, 0.63, -0.36), new THREE.Vector3(sx * 0.25, 0.63, -0.32));
+    const cgB = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 1, 6), chromeMat);
+    alignLimb(cgB, new THREE.Vector3(0, 0.30, -0.28), new THREE.Vector3(sx * 0.25, 0.29, -0.32));
+    body.add(cgV, cgT, cgB);
+  }
+
+  // Thin rear fender (clean clearance over 0.315 m tire!)
+  const rFender = new THREE.Mesh(
+    makeCurvedFender(0.342, 0.018, 0.14, -Math.PI * 0.20, Math.PI * 0.66, 16),
+    fenderMat
+  );
+  rFender.position.set(0, wR, 0.70);
+  body.add(rFender);
+
+  // ==================== SLENDER SPLENDOR+ TANK & "Splendor+" SIDE DECALS ====================
+  const tankStations = [
+    [-0.44, 0.79, 0.07, 0.055, 0.85, 0.92],
+    [-0.32, 0.84, 0.155, 0.105, 0.72, 0.95],
+    [-0.08, 0.82, 0.15, 0.10, 0.74, 0.95],
+    [0.14, 0.77, 0.115, 0.075, 0.82, 0.95],
+    [0.24, 0.74, 0.06, 0.04, 1, 1]
+  ];
+  body.add(new THREE.Mesh(makeLoftedShell(tankStations, isLite ? 10 : 14), paintMat));
+
+  const splTankTex = isGhost
+    ? null
+    : getDecalTexture('splendor_tank_gfx', 256, 72, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        // Classic Hero red & silver angled swoosh stickers!
+        ctx.fillStyle = '#c9252c';
+        ctx.beginPath();
+        ctx.moveTo(10, h * 0.68); ctx.lineTo(w - 16, h * 0.24); ctx.lineTo(w - 10, h * 0.42); ctx.lineTo(14, h * 0.84);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#dce2ea';
+        ctx.beginPath();
+        ctx.moveTo(16, h * 0.84); ctx.lineTo(w - 10, h * 0.44); ctx.lineTo(w - 8, h * 0.56); ctx.lineTo(24, h * 0.94);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'italic bold 26px "Arial", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('HERO', w * 0.52, h * 0.32);
+      });
+  const splPanelTex = isGhost
+    ? null
+    : getDecalTexture('splendor_panel_gfx', 256, 80, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = '#181b22';
+        ctx.beginPath();
+        ctx.roundRect(4, 6, w - 8, h - 12, 14);
+        ctx.fill();
+        ctx.strokeStyle = '#c9252c';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'italic bold 34px "Arial", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Splendor+', w / 2, h / 2 + 2);
+      });
+
+  const splTankMat = splTankTex ? new THREE.MeshBasicMaterial({ map: splTankTex, transparent: true, side: THREE.DoubleSide }) : redMat;
+  const splPanelMat = splPanelTex ? new THREE.MeshBasicMaterial({ map: splPanelTex, transparent: true, side: THREE.DoubleSide }) : silverMat;
+
+  for (const sx of [-1, 1]) {
+    const tDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.10), splTankMat);
+    tDecal.position.set(sx * 0.158, 0.825, -0.14);
+    tDecal.rotation.y = sx * (Math.PI / 2);
+    body.add(tDecal);
+
+    // Classic trapezoidal Splendor+ utility side cover box
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.14, 0.32), paintMat);
+    panel.position.set(sx * 0.125, 0.62, 0.28);
+    body.add(panel);
+
+    const pDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.29, 0.095), splPanelMat);
+    pDecal.position.set(sx * 0.144, 0.62, 0.28);
+    pDecal.rotation.y = sx * (Math.PI / 2);
+    body.add(pDecal);
+  }
+
+  // ==================== SLANTED 97.2cc AIR-COOLED ENGINE + BLACK/CHROME MUFFLER ====================
+  const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.22, 12), engineMat);
+  crank.rotation.z = Math.PI / 2;
+  crank.position.set(0, 0.34, -0.02);
+  body.add(crank);
+  // Slanted horizontal-ish 100cc cylinder barrel with cooling fins
+  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.11, 0.20), engineMat);
+  barrel.position.set(0, 0.40, -0.19);
+  barrel.rotation.x = 0.25;
+  body.add(barrel);
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.008, 0.16), silverMat);
+    fin.position.set(0, 0.36 + i * 0.024, -0.18 - i * 0.01);
+    fin.rotation.x = 0.25;
+    body.add(fin);
+  }
+
+  // Right-side black cylindrical muffler + iconic brushed-chrome heat shield plate!
+  const header = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 1, 8), frameMat);
+  alignLimb(header, new THREE.Vector3(0.06, 0.36, -0.26), new THREE.Vector3(0.165, 0.28, 0.16));
+  const muff = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.036, 0.66, 10), frameMat);
+  muff.rotation.x = Math.PI / 2 - 0.12;
+  muff.position.set(0.175, 0.33, 0.50);
+  const heatShield = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.064, 0.44), chromeMat);
+  heatShield.rotation.x = -0.12;
+  heatShield.position.set(0.215, 0.335, 0.46);
+  body.add(header, muff, heatShield);
+
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0x38d0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.040, 0.32, 8), flameMat);
+  flame.rotation.x = Math.PI / 2 - 0.12;
+  flame.position.set(0.175, 0.37, 0.94);
+  body.add(flame);
+
+  // ==================== LONG FLAT BLACK SEAT + CHROME LUGGAGE CARRIER + SQUARE TAILLIGHT ====================
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.095, 0.68), seatMat);
+  seat.position.set(0, 0.74, 0.42);
+  const seatNose = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.105, 0.20, 8), seatMat);
+  seatNose.rotation.z = Math.PI / 2;
+  seatNose.scale.set(0.55, 1.0, 1.1);
+  seatNose.position.set(0, 0.74, 0.11);
+  body.add(seat, seatNose);
+
+  // Shiny chrome rear luggage carrier / grab rail rack (iconic Splendor+ silhouette from behind!)
+  for (const sx of [-0.115, 0.115]) {
+    const rSide = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.46, 6), chromeMat);
+    rSide.rotation.x = Math.PI / 2;
+    rSide.position.set(sx, 0.78, 0.72);
+    body.add(rSide);
+  }
+  const rBack = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.24, 6), chromeMat);
+  rBack.rotation.z = Math.PI / 2;
+  rBack.position.set(0, 0.78, 0.95);
+  const rCross = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.24, 6), chromeMat);
+  rCross.rotation.z = Math.PI / 2;
+  rCross.position.set(0, 0.78, 0.85);
+  body.add(rBack, rCross);
+
+  // Classic big square Hero taillight + amber indicators + rectangular white plate!
+  const tailMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0xff281c });
+  const tailLens = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.072, 0.036), tailMat);
+  tailLens.position.set(0, 0.67, 0.96);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.095, 0.012), mat(0xf0efe9, 0.55, 0.08));
+  plate.position.set(0, 0.55, 0.98);
+  plate.rotation.x = -0.22;
+  body.add(tailLens, plate);
+  for (const sx of [-0.145, 0.145]) {
+    const rInd = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.028, 0.032), mat(0xff8c1a, 0.3, 0.1, { emissive: 0x552800 }));
+    rInd.position.set(sx, 0.66, 0.92);
+    body.add(rInd);
+  }
+
+  let tailGlow = null;
+  let tailPool = null;
+  if (!isGhost) {
+    tailGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    tailGlow.scale.set(0.55, 0.38, 1);
+    tailGlow.position.set(0, 0.67, 1.04);
+    body.add(tailGlow);
+
+    tailPool = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.3, 3.4),
+      new THREE.MeshBasicMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 })
+    );
+    tailPool.rotation.x = -Math.PI / 2;
+    tailPool.position.set(0, 0.04, 1.8);
+    body.add(tailPool);
+  }
+
+  // Headlight beam
+  let headBeam = null;
+  if (!isGhost && !isLite) {
+    const poolGeo = new THREE.PlaneGeometry(6.4, 22);
+    poolGeo.rotateX(-Math.PI / 2);
+    const poolMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: new THREE.Color(0xffe6b0) } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor; varying vec2 vUv;
+        void main(){
+          float w = mix(0.12, 0.46, vUv.y);
+          float side = smoothstep(1.0, 0.15, abs(vUv.x - 0.5) / w);
+          float along = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
+          gl_FragColor = vec4(uColor, side * along * 0.22);
+        }
+      `
+    });
+    headBeam = new THREE.Mesh(poolGeo, poolMat);
+    headBeam.position.set(0, 0.045, -11.6);
+    body.add(headBeam);
+  }
+
+  // ==================== CRISP UPRIGHT INDIAN COMMUTER RIDER ====================
+  const riderPivot = new THREE.Group();
+  body.add(riderPivot);
+
+  const shirtMat = mat(spec.suitPrimary ?? 0x4b79a8, 0.72, 0.04);
+  const pantMat = mat(0x232a36, 0.85, 0.02);
+  const shoeMat = mat(0x1b1d22, 0.65, 0.08);
+  const skinMat = mat(0xc78f66, 0.72, 0.02);
+  const helmMat = mat(spec.helmetColor ?? 0xdfe4ea, 0.18, 0.35, { envMapIntensity: 1.35 });
+  const visorMat = mat(0x18202c, 0.04, 0.90, { envMapIntensity: 1.4 });
+
+  const thighGeo = makeMuscularLimb(0.076, 0.068, 0.054, 10);
+  const shinGeo = makeMuscularLimb(0.056, 0.052, 0.042, 10);
+  const uArmGeo = makeMuscularLimb(0.050, 0.046, 0.038, 10);
+  const fArmGeo = makeMuscularLimb(0.040, 0.036, 0.028, 10);
+  const torsoGeo = makeMuscularLimb(0.158, 0.142, 0.126, 12);
+
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.138, 12, 10), pantMat);
+  pelvis.scale.set(1.1, 0.72, 1.0);
+  const torsoMesh = new THREE.Mesh(torsoGeo, shirtMat);
+  torsoMesh.scale.set(1.14, 1.0, 0.78);
+  const shCapL = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), shirtMat);
+  const shCapR = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), shirtMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 1, 8), skinMat);
+  riderPivot.add(pelvis, torsoMesh, shCapL, shCapR, neck);
+
+  // Clean silver/white commuter full-face/half-face helmet with flush visor
+  const head = new THREE.Group();
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.128, 20, 16), helmMat);
+  shell.scale.set(0.94, 0.98, 1.04);
+  const hBand = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.010, 6, 20, Math.PI * 0.85), redMat);
+  hBand.rotation.y = Math.PI / 2;
+  hBand.rotation.z = Math.PI * 0.075;
+  const visorG = new THREE.SphereGeometry(0.131, 18, 10, Math.PI * 1.15, Math.PI * 0.70, Math.PI * 0.30, Math.PI * 0.25);
+  const cVisor = new THREE.Mesh(visorG, visorMat);
+  head.add(shell, hBand, cVisor);
+  riderPivot.add(head);
+
+  const uArmL = new THREE.Mesh(uArmGeo, shirtMat);
+  const fArmL = new THREE.Mesh(fArmGeo, shirtMat);
+  const uArmR = new THREE.Mesh(uArmGeo, shirtMat);
+  const fArmR = new THREE.Mesh(fArmGeo, shirtMat);
+  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.040, 8, 8), skinMat);
+  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.040, 8, 8), skinMat);
+  const thighL = new THREE.Mesh(thighGeo, pantMat);
+  const shinL = new THREE.Mesh(shinGeo, pantMat);
+  const thighR = new THREE.Mesh(thighGeo, pantMat);
+  const shinR = new THREE.Mesh(shinGeo, pantMat);
+  const shoeL = new THREE.Mesh(new THREE.CapsuleGeometry(0.040, 0.10, 4, 8), shoeMat); shoeL.rotation.x = Math.PI / 2;
+  const shoeR = shoeL.clone();
+  riderPivot.add(uArmL, fArmL, uArmR, fArmR, handL, handR, thighL, shinL, thighR, shinR, shoeL, shoeR);
+
+  const hipPt = new THREE.Vector3();
+  const shoulderPt = new THREE.Vector3();
+  const neckTopPt = new THREE.Vector3();
+  const handLPt = new THREE.Vector3(-0.30, 1.00, -0.44);
+  const handRPt = new THREE.Vector3(0.30, 1.00, -0.44);
+  const pegLPt = new THREE.Vector3(-0.20, 0.32, 0.04);
+  const pegRPt = new THREE.Vector3(0.20, 0.32, 0.04);
+  const _shL = new THREE.Vector3(), _shR = new THREE.Vector3();
+  const _elbL = new THREE.Vector3(), _elbR = new THREE.Vector3();
+  const _hipL = new THREE.Vector3(), _hipR = new THREE.Vector3();
+  const _knL = new THREE.Vector3(), _knR = new THREE.Vector3();
+
+  function solveCommuterPose(lean = 0) {
+    const sway = Math.sin(lean) * 0.12;
+    hipPt.set(sway * 0.5, 0.80, 0.25);
+    shoulderPt.set(sway * 0.95, 1.22, 0.12);
+    neckTopPt.set(sway, 1.30, 0.09);
+
+    pelvis.position.copy(hipPt);
+    alignLimb(torsoMesh, hipPt, shoulderPt);
+    _shL.set(shoulderPt.x - 0.15, shoulderPt.y - 0.02, shoulderPt.z);
+    _shR.set(shoulderPt.x + 0.15, shoulderPt.y - 0.02, shoulderPt.z);
+    shCapL.position.copy(_shL);
+    shCapR.position.copy(_shR);
+    alignLimb(neck, shoulderPt, neckTopPt);
+    head.position.set(neckTopPt.x, neckTopPt.y + 0.088, neckTopPt.z - 0.01);
+    head.rotation.set(0.05, -lean * 0.3, -lean * 0.18);
+
+    _elbL.set(_shL.x - 0.09, (_shL.y + handLPt.y) * 0.5 - 0.06, (_shL.z + handLPt.z) * 0.5 + 0.03);
+    _elbR.set(_shR.x + 0.09, (_shR.y + handRPt.y) * 0.5 - 0.06, (_shR.z + handRPt.z) * 0.5 + 0.03);
+    handL.position.copy(handLPt);
+    handR.position.copy(handRPt);
+    alignLimb(uArmL, _shL, _elbL);
+    alignLimb(fArmL, _elbL, handLPt);
+    alignLimb(uArmR, _shR, _elbR);
+    alignLimb(fArmR, _elbR, handRPt);
+
+    _hipL.set(hipPt.x - 0.115, hipPt.y - 0.02, hipPt.z - 0.04);
+    _hipR.set(hipPt.x + 0.115, hipPt.y - 0.02, hipPt.z - 0.04);
+    _knL.set(-0.20, 0.62, -0.07);
+    _knR.set(0.20, 0.62, -0.07);
+    shoeL.position.copy(pegLPt);
+    shoeR.position.copy(pegRPt);
+    alignLimb(thighL, _hipL, _knL);
+    alignLimb(shinL, _knL, pegLPt);
+    alignLimb(thighR, _hipR, _knR);
+    alignLimb(shinR, _knR, pegRPt);
+  }
+
+  solveCommuterPose(0);
+
+  return {
+    root, leanPivot, pitchPivot, body, steerPivot, frontWheel, rearWheel,
+    riderPivot, shadowMesh, tailMat, tailGlow, flame, flameMat, dashMat, headBeam,
+
+    updatePose({ wheelSpin = 0, lean = 0, steer = 0, pitch = 0, brake = 0, boost = 0, pop = 0 }) {
+      leanPivot.rotation.z = -lean;
+      pitchPivot.rotation.x = pitch;
+      steerPivot.rotation.y = steer * 0.24;
+      frontWheel.rotation.x = -wheelSpin;
+      rearWheel.rotation.x = -wheelSpin;
+      solveCommuterPose(lean);
+      if (shadowMesh) {
+        shadowMesh.position.x = Math.sin(lean) * 0.18;
+        shadowMesh.material.opacity = Math.max(0.30, 0.68 - Math.abs(pitch) * 0.6);
+      }
+      if (!isGhost && tailGlow) {
+        tailGlow.material.opacity = 0.36 + brake * 0.64;
+        tailGlow.scale.set(0.50 + brake * 0.55, 0.34 + brake * 0.38, 1);
+        tailMat.color.setHex(brake > 0.15 ? 0xff4532 : 0xcc1f18);
+        if (tailPool) tailPool.material.opacity = 0.18 + brake * 0.45;
+      }
+      const flameStrength = Math.max(boost, pop);
+      if (flameStrength > 0.04 && !isGhost) {
+        flameMat.opacity = Math.min(0.6, flameStrength * 0.65);
         flame.scale.set(1, 0.5 + flameStrength * 0.7, 1);
         flame.visible = true;
       } else {

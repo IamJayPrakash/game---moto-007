@@ -74,53 +74,62 @@ const ENGINE_VOICES = {
     lfoRate: 12, lfoDepth: 2.0, whine: 0.0
   },
   crossplane_cp4: {
-    // Yamaha uneven 270-180-90-180° crank -> menacing V8-like burbling snarl!
-    mult: 1.55, h2: 0.506, h3: 1.25, sub: 0.25,
+    // Yamaha YZF-R1/M1 uneven 270-180-90-180° crank -> unmistakable mini-V8 burbling growl!
+    mult: 1.52, h2: 0.504, h3: 1.252, sub: 0.25,
     w1: 'sawtooth', w2: 'square', w3: 'triangle',
-    g2: 0.62, g3: 0.24, gSub: 0.58,
-    drive: 4.2, screamMin: 480, screamSpan: 2400, bodyMin: 115, bodySpan: 220,
-    lfoRate: 30, lfoDepth: 34.0, whine: 0.04
+    g2: 0.64, g3: 0.28, gSub: 0.62,
+    drive: 4.5, screamMin: 460, screamSpan: 2550, bodyMin: 110, bodySpan: 240,
+    lfoRate: 28, lfoDepth: 42.0, pulseDepth: 0.40, noiseAmt: 0.12, whine: 0.05
   },
   ducati_v4: {
-    // Ducati Twin-Pulse V4 -> deep syncopated heartbeat bark turning into husky baritone roar!
-    mult: 1.42, h2: 0.70, h3: 1.50, sub: 0.35,
+    // Ducati Panigale/Desmosedici Twin-Pulse V4 -> deep syncopated heartbeat bark turning into fierce Desmo howl!
+    mult: 1.40, h2: 0.70, h3: 1.495, sub: 0.35,
     w1: 'sawtooth', w2: 'sawtooth', w3: 'square',
-    g2: 0.58, g3: 0.20, gSub: 0.65,
-    drive: 4.8, screamMin: 520, screamSpan: 2700, bodyMin: 125, bodySpan: 240,
-    lfoRate: 24, lfoDepth: 46.0, whine: 0.06
+    g2: 0.60, g3: 0.24, gSub: 0.68,
+    drive: 5.2, screamMin: 500, screamSpan: 2850, bodyMin: 120, bodySpan: 260,
+    lfoRate: 22, lfoDepth: 52.0, pulseDepth: 0.36, noiseAmt: 0.16, whine: 0.07
   },
   aprilia_v4: {
-    // Aprilia 65° RSV4 -> razor-edged angry mid-range bark & crisp rasp!
+    // Aprilia 65° RSV4/RS-GP -> razor-edged angry mid-range bark & biting rasp!
     mult: 1.68, h2: 0.66, h3: 1.98, sub: 0.33,
     w1: 'sawtooth', w2: 'sawtooth', w3: 'square',
-    g2: 0.55, g3: 0.26, gSub: 0.54,
-    drive: 4.5, screamMin: 680, screamSpan: 3100, bodyMin: 155, bodySpan: 290,
-    lfoRate: 28, lfoDepth: 28.0, whine: 0.05
+    g2: 0.58, g3: 0.30, gSub: 0.54,
+    drive: 5.0, screamMin: 720, screamSpan: 3400, bodyMin: 165, bodySpan: 320,
+    lfoRate: 32, lfoDepth: 34.0, pulseDepth: 0.26, noiseAmt: 0.18, whine: 0.06
   },
   triple_i3: {
-    // Triumph/MV 120° Inline-3 -> signature howling 1.5x turbine whistle + throaty growl!
-    mult: 1.52, h2: 0.75, h3: 1.50, sub: 0.50,
+    // Triumph/MV 120° Inline-3 -> signature howling 1.5x turbine whistle + smooth hollow growl!
+    mult: 1.54, h2: 0.75, h3: 1.50, sub: 0.50,
     w1: 'sawtooth', w2: 'triangle', w3: 'sine',
-    g2: 0.56, g3: 0.34, gSub: 0.44,
-    drive: 3.1, screamMin: 640, screamSpan: 3200, bodyMin: 185, bodySpan: 310,
-    lfoRate: 18, lfoDepth: 8.5, whine: 0.14
+    g2: 0.58, g3: 0.38, gSub: 0.44,
+    drive: 3.1, screamMin: 680, screamSpan: 3400, bodyMin: 190, bodySpan: 330,
+    lfoRate: 16, lfoDepth: 8.5, pulseDepth: 0.10, noiseAmt: 0.08, whine: 0.19
   },
   factory_v4: {
-    // Factory GP25 V4 + iconic gear-driven straight-cut cam whine!
-    mult: 1.76, h2: 0.502, h3: 2.01, sub: 0.25,
+    // Factory GP25 V4 + savage straight-cut gear-cam whine + raspy open exhaust!
+    mult: 1.78, h2: 0.502, h3: 2.01, sub: 0.25,
     w1: 'sawtooth', w2: 'sawtooth', w3: 'square',
-    g2: 0.54, g3: 0.28, gSub: 0.60,
-    drive: 4.6, screamMin: 720, screamSpan: 3500, bodyMin: 140, bodySpan: 280,
-    lfoRate: 26, lfoDepth: 32.0, whine: 0.22
+    g2: 0.56, g3: 0.32, gSub: 0.60,
+    drive: 5.4, screamMin: 760, screamSpan: 3800, bodyMin: 145, bodySpan: 300,
+    lfoRate: 26, lfoDepth: 36.0, pulseDepth: 0.28, noiseAmt: 0.20, whine: 0.28
   },
   enfield_thump: {
-    // Classic Royal Enfield 349cc long-stroke single -> iconic pounding "dug-dug-dug" drum thumper!
+    // Classic Royal Enfield 349cc long-stroke single -> crisp open-pipe "phut-phut-phut / phat-phat-phat"!
     thumper: true,
     mult: 0.5, h2: 1.0, h3: 1.5, sub: 0.5,
     w1: 'sine', w2: 'triangle', w3: 'sine',
     g2: 0.18, g3: 0.05, gSub: 0.35,
     drive: 1.8, screamMin: 180, screamSpan: 340, bodyMin: 75, bodySpan: 110,
     lfoRate: 8, lfoDepth: 4.0, whine: 0.0
+  },
+  splendor_commuter: {
+    // Hero Splendor+ 97.2cc horizontal air-cooled single -> light crisp "tuk-tuk-tuk" commuter putt!
+    commuter: true,
+    mult: 0.5, h2: 1.0, h3: 1.5, sub: 0.5,
+    w1: 'sine', w2: 'triangle', w3: 'sine',
+    g2: 0.14, g3: 0.04, gSub: 0.18,
+    drive: 1.5, screamMin: 260, screamSpan: 480, bodyMin: 140, bodySpan: 210,
+    lfoRate: 10, lfoDepth: 2.0, whine: 0.02
   }
 };
 
@@ -238,6 +247,20 @@ export class MotoAudio {
       this.windGain = ctx.createGain(); this.windGain.gain.value = 0;
       this.windSrc.connect(this.windFilter); this.windFilter.connect(this.windGain); this.windGain.connect(this.comp);
       this.windSrc.start();
+
+      // Exhaust intake/rasp noise layer (gives each V4/I3/CP4 genuine mechanical bark!)
+      this.exhNoiseSrc = ctx.createBufferSource(); this.exhNoiseSrc.buffer = noiseBuf; this.exhNoiseSrc.loop = true;
+      this.exhNoiseFlt = ctx.createBiquadFilter(); this.exhNoiseFlt.type = 'bandpass'; this.exhNoiseFlt.frequency.value = 800; this.exhNoiseFlt.Q.value = 1.4;
+      this.exhNoiseGain = ctx.createGain(); this.exhNoiseGain.gain.value = 0;
+      this.exhNoiseSrc.connect(this.exhNoiseFlt); this.exhNoiseFlt.connect(this.exhNoiseGain); this.exhNoiseGain.connect(this.engineBus);
+      this.exhNoiseSrc.start();
+
+      // Amplitude firing-pulse modulator for realistic uneven V4 / CP4 / Twin-Pulse heartbeat!
+      this.pulseLfo = ctx.createOscillator(); this.pulseLfo.type = 'sine'; this.pulseLfo.frequency.value = 24;
+      this.pulseLfoGain = ctx.createGain(); this.pulseLfoGain.gain.value = 0;
+      this.pulseLfo.connect(this.pulseLfoGain);
+      this.pulseLfoGain.connect(this.engineBus.gain);
+      this.pulseLfo.start();
 
       // Tire scrub / scrape
       this.tireSrc = ctx.createBufferSource(); this.tireSrc.buffer = noiseBuf; this.tireSrc.loop = true;
@@ -606,6 +629,51 @@ export class MotoAudio {
     sub.stop(now + Math.max(0.022, sSubDur + 0.01));
   }
 
+  /** Hero Splendor+ 97.2cc light air-cooled single ("tuk-tuk-tuk" sewing-machine commuter putt!) */
+  _triggerCommuterPutt(rpm, throttle, boostActive) {
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const load = 0.42 + throttle * 0.45 + boostActive * 0.18;
+    const revNorm = Math.min(1, Math.max(0, (rpm - 1200) / 14500));
+    const period = Math.max(0.018, 120 / Math.max(1150, Math.min(9200, rpm * 0.56)));
+    const maxDur = period * 0.48;
+
+    // 1. Light snappy 100cc "tuk" pop (much higher & smoother than Enfield's deep "phut"!)
+    const pop = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    pop.type = 'triangle';
+    const f0 = 235 + revNorm * 165 + throttle * 28;
+    const dur = Math.min(0.032, maxDur);
+    pop.frequency.setValueAtTime(f0, now);
+    pop.frequency.exponentialRampToValueAtTime(f0 * 0.48, now + dur);
+    popGain.gain.setValueAtTime(0.001, now);
+    popGain.gain.linearRampToValueAtTime(0.24 * load, now + 0.003);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    pop.connect(popGain);
+    popGain.connect(this.comp);
+    pop.start(now);
+    pop.stop(now + dur + 0.01);
+
+    // 2. Crisp little air-cooled tappet/exhaust tick ("-tk!")
+    if (this.noiseBuf) {
+      const tk = ctx.createBufferSource();
+      tk.buffer = this.noiseBuf;
+      const flt = ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime(1450 + revNorm * 900, now);
+      flt.Q.value = 2.6;
+      const ng = ctx.createGain();
+      const nDur = Math.min(0.014, maxDur * 0.5);
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.14 * load, now + 0.002);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + nDur);
+      tk.connect(flt);
+      flt.connect(ng);
+      ng.connect(this.comp);
+      tk.start(now, Math.random() * 1.4, nDur + 0.01);
+    }
+  }
+
   update({ dt = 0.016, active, rpm, throttle, speedMs, slip, boostActive, shiftCut, scrape }) {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -616,13 +684,51 @@ export class MotoAudio {
       this.engineBus.gain.setTargetAtTime(0.0, now, 0.08);
       this.windGain.gain.setTargetAtTime(0.0, now, 0.12);
       this.tireGain.gain.setTargetAtTime(0.0, now, 0.08);
+      if (this.pulseLfoGain) this.pulseLfoGain.gain.setTargetAtTime(0, now, 0.05);
+      if (this.exhNoiseGain) this.exhNoiseGain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
 
     const v = ENGINE_VOICES[this.voiceKey] || ENGINE_VOICES.ducati_v4;
 
+    // Distinct Hero Splendor+ 97.2cc commuter "tuk-tuk-tuk" small-single mode!
+    if (v.commuter) {
+      this.lastThrottle = throttle;
+      const humFreq = Math.max(42, (rpm / 60) * 0.72);
+      this.osc1.frequency.setTargetAtTime(humFreq, now, 0.02);
+      this.oscSub.frequency.setTargetAtTime(humFreq * 0.5, now, 0.02);
+      this.whineGain.gain.setTargetAtTime(0.012 + Math.min(1, rpm / 16000) * 0.025, now, 0.04);
+      this.screamFilter.frequency.setTargetAtTime(280 + (rpm / 16000) * 480, now, 0.04);
+      this.bodyFilter.frequency.setTargetAtTime(160 + (rpm / 16000) * 200, now, 0.04);
+      if (this.pulseLfoGain) this.pulseLfoGain.gain.setTargetAtTime(0, now, 0.03);
+      if (this.exhNoiseGain) this.exhNoiseGain.gain.setTargetAtTime(0.02 + throttle * 0.04, now, 0.04);
+      this.engineBus.gain.setTargetAtTime((0.035 + throttle * 0.065) * (shiftCut ? 0.2 : 1), now, 0.03);
+
+      if (!shiftCut) {
+        const effRpm = Math.min(9200, Math.max(1150, rpm * 0.56));
+        const period = Math.max(0.018, 120 / effRpm);
+        this.thumpTimer -= dt;
+        let guard = 0;
+        while (this.thumpTimer <= 0 && guard < 3) {
+          this._triggerCommuterPutt(rpm, throttle, boostActive);
+          this.thumpTimer += period * (0.97 + Math.random() * 0.06);
+          guard++;
+        }
+      }
+
+      const speedNorm = Math.min(1, speedMs / 86);
+      this.windFilter.frequency.setTargetAtTime(280 + speedNorm * 1550 + boostActive * 450, now, 0.05);
+      this.windGain.gain.setTargetAtTime(speedNorm * speedNorm * 0.20 + boostActive * 0.12, now, 0.05);
+      const tireVol = Math.min(0.22, slip * 0.16 + scrape * 0.34);
+      this.tireFilter.frequency.setTargetAtTime(scrape > 0.1 ? 820 : 1750, now, 0.04);
+      this.tireGain.gain.setTargetAtTime(tireVol, now, 0.04);
+      return;
+    }
+
     // Distinct Royal Enfield single-cylinder long-stroke DRUM thumper mode!
     if (v.thumper) {
+      if (this.pulseLfoGain) this.pulseLfoGain.gain.setTargetAtTime(0, now, 0.03);
+      if (this.exhNoiseGain) this.exhNoiseGain.gain.setTargetAtTime(0, now, 0.03);
       if (this.lastThrottle > 0.65 && throttle < 0.12 && rpm > 3200) {
         this.playPop(0.45);
       }
@@ -684,6 +790,15 @@ export class MotoAudio {
     const cut = shiftCut ? 0.14 : 1.0;
     const engLevel = (0.14 + throttle * 0.18 + revNorm * 0.20 + boostActive * 0.12) * cut;
     this.engineBus.gain.setTargetAtTime(engLevel, now, 0.022);
+    // Firing-order amplitude pulsation (strong uneven heartbeat on V4/CP4, silky on Triple!)
+    if (this.pulseLfo && this.pulseLfoGain) {
+      this.pulseLfo.frequency.setTargetAtTime(Math.max(10, v.lfoRate * 0.72 + revNorm * 28), now, 0.04);
+      this.pulseLfoGain.gain.setTargetAtTime((v.pulseDepth || 0) * engLevel * (1.0 - revNorm * 0.35), now, 0.03);
+    }
+    if (this.exhNoiseFlt && this.exhNoiseGain) {
+      this.exhNoiseFlt.frequency.setTargetAtTime(v.screamMin * 0.7 + revNorm * 1400, now, 0.04);
+      this.exhNoiseGain.gain.setTargetAtTime((v.noiseAmt || 0.10) * (0.3 + throttle * 0.7) * cut, now, 0.03);
+    }
     this.screamFilter.frequency.setTargetAtTime(v.screamMin + revNorm * v.screamSpan + throttle * 850 + boostActive * 1100, now, 0.028);
     this.bodyFilter.frequency.setTargetAtTime(v.bodyMin + revNorm * v.bodySpan, now, 0.03);
     this.osc3Gain.gain.setTargetAtTime(v.g3 * (0.45 + revNorm * 0.75), now, 0.028);
