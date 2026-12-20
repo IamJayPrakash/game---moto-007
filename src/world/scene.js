@@ -710,6 +710,64 @@ export class WorldScene {
     }
   }
 
+  /** Iconic Cable-Stayed & Stone Viaduct Highway Bridges spanning scenic valleys! */
+  _initBridges() {
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0xb4b0a8, roughness: 0.78, metalness: 0.12 });
+    const pylonMat = new THREE.MeshStandardMaterial({ color: 0xe6e0d4, roughness: 0.62, metalness: 0.18 });
+    const cableMat = new THREE.LineBasicMaterial({ color: 0xd8dee6, transparent: true, opacity: 0.72 });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffb347 });
+    const hw = ROAD_HALF_WIDTH;
+
+    const buildCableBridge = (sCenter, halfSpan = 85) => {
+      const pt = this.route.sample(sCenter);
+      const group = new THREE.Group();
+      group.position.set(pt.x, pt.y, pt.z);
+      group.rotation.y = pt.heading;
+
+      // Twin tall sculptural H-pylons flanking highway deck!
+      const towerH = 34;
+      const sideX = hw + 1.45;
+      for (const sx of [-sideX, sideX]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(1.15, towerH + 22, 1.85), pylonMat);
+        leg.position.set(sx, towerH * 0.5 - 11, 0);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), beaconMat);
+        beacon.position.set(sx, towerH + 0.5, 0);
+        group.add(leg, beacon);
+
+        // Fan of taut diagonal suspension cables anchoring cleanly along bridge deck sides!
+        const cPts = [];
+        for (let k = 1; k <= 6; k++) {
+          const zOff = (k / 6) * halfSpan * 0.85;
+          const yTop = towerH - (k - 1) * 1.65;
+          cPts.push(new THREE.Vector3(sx, yTop, 0), new THREE.Vector3(sx, 0.9, zOff));
+          cPts.push(new THREE.Vector3(sx, yTop, 0), new THREE.Vector3(sx, 0.9, -zOff));
+        }
+        const cGeo = new THREE.BufferGeometry().setFromPoints(cPts);
+        group.add(new THREE.LineSegments(cGeo, cableMat));
+      }
+
+      // Cross-beams framing sky above the highway!
+      const crossTop = new THREE.Mesh(new THREE.BoxGeometry(sideX * 2 + 1.15, 1.4, 1.6), pylonMat);
+      crossTop.position.set(0, towerH - 2.2, 0);
+      const crossMid = new THREE.Mesh(new THREE.BoxGeometry(sideX * 2 + 1.15, 1.1, 1.4), concreteMat);
+      crossMid.position.set(0, 11.5, 0);
+      group.add(crossTop, crossMid);
+
+      // Decorative concrete parapet piers dropping down into the gorge below
+      for (const zP of [-halfSpan * 0.65, halfSpan * 0.65]) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 1.4, 28, 2.2), concreteMat);
+        pier.position.set(0, -14.8, zP);
+        group.add(pier);
+      }
+      this.scene.add(group);
+    };
+
+    // Visible right ahead after starting Mirror Lake, mid-pass Lake Overlook, and Stone Canyon!
+    buildCableBridge(320, 72);
+    buildCableBridge(1460, 88);
+    buildCableBridge(6420, 92);
+  }
+
   _initInstancedScenery() {
     const dummy = new THREE.Object3D();
     const glowTex = createGlowTexture('rgba(255,222,168,1)', 'rgba(255,152,65,0.48)');

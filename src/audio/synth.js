@@ -8,6 +8,36 @@
  */
 export const MUSIC_TRACKS = [
   {
+    id: 'punjabi-dhol',
+    name: 'Punjabi Dhol · Bhangra',
+    bpm: 106,
+    style: 'punjabi_dhol',
+    leadWave: 'sawtooth',
+    bassWave: 'triangle',
+    // Classic high-energy Punjabi D-major/Mixolydian tumbi & dhol progression!
+    progression: [
+      { root: 73.42, tumbi: [587.33, 0, 587.33, 659.25, 739.99, 0, 659.25, 587.33] }, // D5-E5-F#5
+      { root: 65.41, tumbi: [523.25, 0, 587.33, 659.25, 587.33, 0, 523.25, 0] },      // C5-D5-E5 (Mixolydian Bhangra!)
+      { root: 73.42, tumbi: [587.33, 659.25, 739.99, 0, 783.99, 739.99, 659.25, 0] }, // D-E-F#-G
+      { root: 82.41, tumbi: [659.25, 0, 587.33, 523.25, 587.33, 0, 587.33, 0] }       // E-D-C-D turnaround
+    ]
+  },
+  {
+    id: 'desi-highway',
+    name: 'Desi Highway · Tabla & Flute',
+    bpm: 96,
+    style: 'desi_flute',
+    leadWave: 'sine',
+    bassWave: 'triangle',
+    // Evocative twilight Raga Yaman / Pahadi bansuri flute over gentle Keherwa tabla!
+    progression: [
+      { root: 73.42, flute: [587.33, 0, 659.25, 739.99, 880.0, 0, 739.99, 0] },
+      { root: 65.41, flute: [783.99, 0, 739.99, 659.25, 587.33, 0, 0, 0] },
+      { root: 73.42, flute: [659.25, 739.99, 880.0, 0, 987.77, 0, 880.0, 0] },
+      { root: 65.41, flute: [739.99, 0, 659.25, 0, 587.33, 0, 587.33, 0] }
+    ]
+  },
+  {
     id: 'highway-anthem',
     name: 'Highway Anthem · Rock',
     bpm: 112,
@@ -451,8 +481,127 @@ export class MotoAudio {
 
     if (step === 0) {
       for (let i = 0; i < this.padOscs.length; i++) {
-        this.padOscs[i].frequency.setTargetAtTime(chord.pad[i % chord.pad.length], now, 0.22);
+        const pArr = chord.pad || [chord.root * 2, chord.root * 3, chord.root * 4];
+        this.padOscs[i].frequency.setTargetAtTime(pArr[i % pArr.length], now, 0.22);
       }
+    }
+
+    // ==================== PUNJABI DHOL & TUMBI (BOOMING CHAAL BHANGRA GROOVE!) ====================
+    if (track.style === 'punjabi_dhol') {
+      // 1. Dagga (deep booming left-hand bass head of Dhol!) — classic bouncy Bhangra Chaal!
+      const isDagga = step === 0 || step === 3 || step === 4 || step === 6;
+      if (isDagga) {
+        const d = ctx.createOscillator();
+        const dg = ctx.createGain();
+        d.type = 'sine';
+        const big = step === 0 || step === 4;
+        d.frequency.setValueAtTime(big ? 138 : 118, now);
+        d.frequency.exponentialRampToValueAtTime(big ? 52 : 62, now + 0.16);
+        dg.gain.setValueAtTime(0.001, now);
+        dg.gain.linearRampToValueAtTime(big ? 0.78 : 0.46, now + 0.006);
+        dg.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+        d.connect(dg); dg.connect(this.musicGain);
+        d.start(now); d.stop(now + 0.26);
+        // Warm drumhead body thump
+        const body = ctx.createOscillator(); const bg = ctx.createGain();
+        body.type = 'triangle';
+        body.frequency.setValueAtTime(210, now); body.frequency.exponentialRampToValueAtTime(92, now + 0.09);
+        bg.gain.setValueAtTime(big ? 0.28 : 0.14, now); bg.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        body.connect(bg); bg.connect(this.musicGain); body.start(now); body.stop(now + 0.12);
+      }
+
+      // 2. Tilli (cracking sharp bamboo-stick treble head of Dhol!)
+      if (step === 1 || step === 2 || step === 5 || step === 6 || step === 7) {
+        const tk = ctx.createOscillator(); const tkg = ctx.createGain();
+        tk.type = 'triangle';
+        const accent = step === 2 || step === 6;
+        tk.frequency.setValueAtTime(accent ? 540 : 460, now);
+        tk.frequency.exponentialRampToValueAtTime(240, now + 0.05);
+        tkg.gain.setValueAtTime(accent ? 0.34 : 0.18, now);
+        tkg.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+        tk.connect(tkg); tkg.connect(this.musicGain); tk.start(now); tk.stop(now + 0.085);
+
+        const sl = ctx.createBufferSource(); sl.buffer = this.noiseBuf;
+        const sf = ctx.createBiquadFilter(); sf.type = 'bandpass'; sf.frequency.value = accent ? 1750 : 2100; sf.Q.value = 1.8;
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(accent ? 0.34 : 0.16, now);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+        sl.connect(sf); sf.connect(sg); sg.connect(this.musicGain);
+        sl.start(now, Math.random() * 1.1, 0.08);
+      }
+
+      // 3. Chimta / Tongs metallic jingle shake on off-beats!
+      if (step % 2 === 1) {
+        const ch = ctx.createBufferSource(); ch.buffer = this.noiseBuf;
+        const cf = ctx.createBiquadFilter(); cf.type = 'highpass'; cf.frequency.value = 6200;
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0.14, now);
+        cg.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        ch.connect(cf); cf.connect(cg); cg.connect(this.musicGain);
+        ch.start(now, Math.random() * 1.2, 0.07);
+      }
+
+      // 4. Twangy high-energy Punjabi TUMBI plucked riff!
+      const tNote = chord.tumbi[step];
+      if (tNote > 0) {
+        const tb = ctx.createOscillator(); tb.type = 'sawtooth';
+        tb.frequency.setValueAtTime(tNote, now);
+        const tf = ctx.createBiquadFilter(); tf.type = 'bandpass'; tf.frequency.value = 1900; tf.Q.value = 2.9;
+        const tgg = ctx.createGain();
+        tgg.gain.setValueAtTime(0.001, now);
+        tgg.gain.linearRampToValueAtTime(0.32, now + 0.004);
+        tgg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        tb.connect(tf); tf.connect(tgg); tgg.connect(this.musicGain);
+        tb.start(now); tb.stop(now + 0.24);
+      }
+
+      this.stepIndex++;
+      return;
+    }
+
+    // ==================== DESI HIGHWAY: TABLA & BANSURI FLUTE (TWILIGHT KEHERWA!) ====================
+    if (track.style === 'desi_flute') {
+      // Tabla Baya (deep gliding bass stroke on 0 & 4)
+      if (step === 0 || step === 4) {
+        const by = ctx.createOscillator(); const byg = ctx.createGain();
+        by.type = 'sine';
+        by.frequency.setValueAtTime(step === 0 ? 115 : 132, now);
+        by.frequency.exponentialRampToValueAtTime(step === 0 ? 78 : 96, now + 0.20);
+        byg.gain.setValueAtTime(0.55, now); byg.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+        by.connect(byg); byg.connect(this.musicGain); by.start(now); by.stop(now + 0.28);
+      }
+      // Tabla Daya (tuned melodic wood ring on 2, 3, 6, 7)
+      if (step === 2 || step === 3 || step === 6 || step === 7) {
+        const dy = ctx.createOscillator(); const dyg = ctx.createGain();
+        dy.type = 'triangle';
+        const fD = step === 2 || step === 6 ? 293.66 : 369.99; // D4 / F#4
+        dy.frequency.setValueAtTime(fD * 1.08, now);
+        dy.frequency.exponentialRampToValueAtTime(fD, now + 0.045);
+        dyg.gain.setValueAtTime(step % 2 === 0 ? 0.28 : 0.16, now);
+        dyg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        dy.connect(dyg); dyg.connect(this.musicGain); dy.start(now); dy.stop(now + 0.15);
+      }
+      // Warm airy Bansuri Flute melody (sine + soft breath puff!)
+      const fNote = chord.flute[step];
+      if (fNote > 0) {
+        const fl = ctx.createOscillator(); fl.type = 'sine';
+        fl.frequency.setValueAtTime(fNote * 0.985, now);
+        fl.frequency.exponentialRampToValueAtTime(fNote, now + 0.06);
+        const fg = ctx.createGain();
+        fg.gain.setValueAtTime(0.001, now);
+        fg.gain.linearRampToValueAtTime(0.24, now + 0.05);
+        fg.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+        fl.connect(fg); fg.connect(this.musicGain); fl.start(now); fl.stop(now + 0.58);
+
+        const br = ctx.createBufferSource(); br.buffer = this.noiseBuf;
+        const brf = ctx.createBiquadFilter(); brf.type = 'bandpass'; brf.frequency.value = fNote * 2.0; brf.Q.value = 3.5;
+        const brg = ctx.createGain();
+        brg.gain.setValueAtTime(0.04, now); brg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        br.connect(brf); brf.connect(brg); brg.connect(this.musicGain);
+        br.start(now, Math.random(), 0.26);
+      }
+      this.stepIndex++;
+      return;
     }
 
     // ==================== CLASSIC ARENA / HIGHWAY ROCK BAND (Drums + Guitars + Bass!) ====================
