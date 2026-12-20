@@ -227,6 +227,8 @@ const hud = new HUD(route, {
         saveSettings(settings);
       }
       hud.syncSettings(settings, CAM_NAMES[camIndex], tr.name);
+    } else if (act === 'loadMusic') {
+      document.getElementById('musicFileInput')?.click();
     } else if (act === 'boost') {
       touchHeld.add('boost');
       setTimeout(() => touchHeld.delete('boost'), 450);
@@ -350,6 +352,29 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight, false);
+});
+
+// Custom real music file loader (+ button OR drag-and-drop any MP3/WAV/OGG/M4A!)
+function handleCustomAudioFile(file) {
+  if (!file || !file.type.startsWith('audio/')) return;
+  audio.unlock();
+  const tr = audio.loadCustomFile(file);
+  if (tr) {
+    settings.music = true;
+    saveSettings(settings);
+    hud.syncSettings(settings, CAM_NAMES[camIndex], tr.name);
+    hud.setSignal(`NOW PLAYING: ${tr.name}`);
+    signalTimer = 2.0;
+  }
+}
+document.getElementById('musicFileInput')?.addEventListener('change', (e) => {
+  handleCustomAudioFile(e.target.files?.[0]);
+  e.target.value = '';
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  handleCustomAudioFile(e.dataTransfer?.files?.[0]);
 });
 
 function readInput(dt) {

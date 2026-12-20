@@ -245,14 +245,65 @@ export class MotoAudio {
     this.trackIndex = 0;
     this.hornOn = false;
     this.onTrackChange = null;
+    this.customAudio = null;
+    this.customUrl = null;
+    this.customName = null;
+    this.usingCustom = false;
   }
 
   getCurrentTrack() {
+    if (this.usingCustom && this.customName) {
+      return { id: 'custom', name: this.customName };
+    }
     return MUSIC_TRACKS[this.trackIndex];
   }
 
+  loadCustomFile(file) {
+    if (!file) return null;
+    if (this.customUrl) {
+      URL.revokeObjectURL(this.customUrl);
+      this.customUrl = null;
+    }
+    if (this.customAudio) {
+      this.customAudio.pause();
+    }
+    this.customUrl = URL.createObjectURL(file);
+    this.customName = file.name.replace(/\.[^.]+$/, '').slice(0, 26);
+    const el = new Audio(this.customUrl);
+    el.loop = true;
+    el.volume = 0.55;
+    this.customAudio = el;
+    this.usingCustom = true;
+    this.musicEnabled = true;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+    }
+    if (this.enabled) {
+      el.play().catch(() => {});
+    }
+    this.onTrackChange?.(this.customName, this.musicEnabled);
+    return this.getCurrentTrack();
+  }
+
+  _syncCustomPlayback() {
+    if (!this.customAudio) return;
+    if (this.usingCustom && this.musicEnabled && this.enabled) {
+      this.customAudio.play().catch(() => {});
+    } else {
+      this.customAudio.pause();
+    }
+  }
+
   nextTrack() {
-    this.trackIndex = (this.trackIndex + 1) % MUSIC_TRACKS.length;
+    if (this.usingCustom) {
+      this.usingCustom = false;
+      this._syncCustomPlayback();
+      if (this.musicGain && this.ctx && this.musicEnabled) {
+        this.musicGain.gain.setTargetAtTime(0.44, this.ctx.currentTime, 0.12);
+      }
+    } else {
+      this.trackIndex = (this.trackIndex + 1) % MUSIC_TRACKS.length;
+    }
     this.stepIndex = 0;
     this.stepTimer = 0;
     this.unlock();
@@ -442,13 +493,15 @@ export class MotoAudio {
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(on ? 0.58 : 0, this.ctx.currentTime, 0.05);
     }
+    this._syncCustomPlayback();
   }
 
   setMusicEnabled(on) {
     this.musicEnabled = on;
     if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setTargetAtTime(on ? 0.44 : 0, this.ctx.currentTime, 0.12);
+      this.musicGain.gain.setTargetAtTime(on && !this.usingCustom ? 0.44 : 0, this.ctx.currentTime, 0.12);
     }
+    this._syncCustomPlayback();
     this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled);
   }
 
@@ -468,6 +521,7 @@ export class MotoAudio {
 
   /** Tick procedural sequencer for currently selected track */
   _tickMusic(dt) {
+    if (this.usingCustom) return;
     if (!this.initialized || !this.musicEnabled || !this.enabled || !this.ctx) return;
     const track = this.getCurrentTrack();
     const eighth = 60 / track.bpm / 2;
