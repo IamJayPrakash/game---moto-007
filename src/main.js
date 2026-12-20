@@ -459,13 +459,15 @@ function updateCamera(dt, time) {
   if (state === 'title') {
     // Cinematic side-3/4 dusk showcase showing rider posture, sculpted fairings, winglets & wheels!
     const a = time * 0.16 + 1.88;
-    const dist = 3.65;
+    const isCarriage = playerSpec.bodyStyle === 'carriage';
+    const isSidecar = playerSpec.bodyStyle === 'sidecar';
+    const dist = isCarriage ? 5.1 : isSidecar ? 4.15 : 3.65;
     const cx = bike.worldX + Math.sin(a) * dist;
     const cz = bike.worldZ + Math.cos(a) * dist;
-    const cy = bike.worldY + 1.18 + Math.sin(time * 0.35) * 0.10;
+    const cy = bike.worldY + (isCarriage ? 1.55 : 1.18) + Math.sin(time * 0.35) * 0.10;
     camera.up.set(0, 1, 0);
     camera.position.set(cx, cy, cz);
-    camera.lookAt(bike.worldX, bike.worldY + 0.72, bike.worldZ - 0.05);
+    camera.lookAt(bike.worldX, bike.worldY + (isCarriage ? 0.90 : 0.72), bike.worldZ - (isCarriage ? 0.55 : 0.05));
     camera.fov = 45;
     camera.updateProjectionMatrix();
     playerRig.riderPivot.visible = true;
@@ -501,8 +503,9 @@ function updateCamera(dt, time) {
   }
 
   const isWide = camIndex === 2;
-  const distBack = (isWide ? 6.6 : 4.55) + spdNorm * 0.85 + bike.boostActive * 0.6;
-  const height = isWide ? 2.6 : 1.72;
+  const distExtra = playerSpec.bodyStyle === 'carriage' ? 1.8 : playerSpec.bodyStyle === 'auto' ? 0.8 : 0;
+  const distBack = (isWide ? 6.6 : 4.55) + distExtra + spdNorm * 0.85 + bike.boostActive * 0.6;
+  const height = (isWide ? 2.6 : 1.72) + (playerSpec.bodyStyle === 'carriage' || playerSpec.bodyStyle === 'auto' ? 0.45 : 0);
   const sideBias = bike.lean * (isWide ? 0.8 : 0.55);
 
   tmpVec.set(

@@ -40,6 +40,7 @@ export class WorldScene {
     this._initWaterAndLandmarks();
     this._initRoadChunks();
     this._initArches();
+    this._initBridges();
     this._initInstancedScenery();
     this._initSkidPool();
     this._initParticlePool();
@@ -175,14 +176,19 @@ export class WorldScene {
           col += uSunColor * pow(sunDot, 48.0) * 0.55;
           col += vec3(1.0, 0.94, 0.84) * smoothstep(0.9986, 0.9994, sunDot) * 1.4;
 
-          // Subtle drifting high twilight cloud wisps
-          if (h > 0.03) {
-            vec2 cp = d.xz / (h + 0.16) * 2.1 + vec2(uTime * 0.0025, 0.0);
-            float c1 = sin(cp.x * 1.7 + sin(cp.y * 2.2)) * cos(cp.y * 1.4 + cp.x * 0.4);
-            float c2 = sin(cp.x * 3.8 - cp.y * 2.1) * 0.5;
-            float cloud = smoothstep(0.32, 0.86, (c1 + c2) * 0.5 + 0.28) * smoothstep(0.03, 0.18, h) * (1.0 - smoothstep(0.55, 0.9, h));
-            vec3 cloudCol = mix(uMid * 1.15, uSunColor * 1.08, pow(sunDot, 2.5) * 0.8 + 0.15);
-            col = mix(col, cloudCol, cloud * 0.42);
+          // Rich GTA-6-style dusk cloud deck lit fiery amber/rose underneath near the sun!
+          if (h > 0.025) {
+            vec2 cp = d.xz / (h + 0.14) * 2.2 + vec2(uTime * 0.0028, 0.0);
+            float c1 = sin(cp.x * 1.6 + sin(cp.y * 2.3)) * cos(cp.y * 1.3 + cp.x * 0.5);
+            float c2 = sin(cp.x * 3.7 - cp.y * 2.2) * 0.52;
+            float c3 = cos(cp.x * 7.1 + cp.y * 4.4) * 0.24;
+            float cloudRaw = (c1 + c2 + c3) * 0.48 + 0.30;
+            float cloud = smoothstep(0.28, 0.84, cloudRaw) * smoothstep(0.025, 0.16, h) * (1.0 - smoothstep(0.58, 0.92, h));
+            float rimLight = pow(sunDot, 2.2) * 0.92 + 0.12;
+            vec3 cloudDark = mix(uMid * 0.82, uTop * 0.95, 0.35);
+            vec3 cloudLit = mix(vec3(0.95, 0.52, 0.46), uSunColor * 1.28, pow(sunDot, 3.0));
+            vec3 cloudCol = mix(cloudDark, cloudLit, clamp(rimLight * (1.1 - cloudRaw * 0.45), 0.0, 1.0));
+            col = mix(col, cloudCol, cloud * 0.62);
           }
 
           // Crisp pinpoint starfield in upper sky (circular anti-aliased stars!)
@@ -273,10 +279,12 @@ export class WorldScene {
           varying float vTop;
           varying vec3 vDir;
           void main(){
-            float sunProx = pow(max(dot(vDir, uSunDir), 0.0), 4.0);
-            vec3 col = mix(uBase * 0.72, mix(uBase, uFog, uHaze), smoothstep(0.0, 0.85, vTop));
-            // Subtle warm sunset glow kissing ridge peaks near the sun!
-            col += uRim * pow(vTop, 5.0) * (0.14 + sunProx * 0.42);
+            float sunProx = pow(max(dot(vDir, uSunDir), 0.0), 3.5);
+            // Subtle alpine rock contour bands & dusk forest base fading into warm misty ridge crest!
+            float bands = 0.90 + 0.10 * sin(vTop * 26.0 + vDir.x * 14.0);
+            vec3 baseTone = mix(uBase * 0.72, mix(uBase, uFog, uHaze), smoothstep(0.0, 0.86, vTop)) * bands;
+            // Vivid sunset alpenglow kissing mountain crests facing the sun!
+            vec3 col = baseTone + uRim * pow(vTop, 4.0) * (0.16 + sunProx * 0.55);
             gl_FragColor = vec4(col, 1.0);
           }
         `
@@ -302,28 +310,59 @@ export class WorldScene {
     const startPt = this.route.sample(0);
     const endPt = this.route.sample(this.route.length);
 
-    // Alpine lake Lago di Sera — nestled safely BELOW & BESIDE the right scenic valley overlook!
-    // (Never intersects or submerges the descending mountain-pass road.)
-    const lakeGeo = new THREE.CircleGeometry(210, 32);
-    lakeGeo.rotateX(-Math.PI / 2);
-    const lakeMat = new THREE.MeshStandardMaterial({
-      color: 0x1c3a52,
-      roughness: 0.16,
-      metalness: 0.65
+    // Animated GLSL Sunset Water Shader (gentle ripples, Fresnel sky & golden sun-path reflections!)
+    this.waterUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() },
+      uSunColor: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
+      uHorizon: { value: new THREE.Color(SKY_PRESETS.dusk.horizon) },
+      uFog: { value: new THREE.Color(SKY_PRESETS.dusk.fogColor) }
+    };
+    const waterMat = new THREE.ShaderMaterial({
+      uniforms: this.waterUniforms,
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        void main(){
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir, uSunColor, uHorizon, uFog;
+        varying vec3 vWorldPos;
+        void main(){
+          vec2 p = vWorldPos.xz * 0.095;
+          float w1 = sin(p.x * 1.4 + uTime * 1.1 + cos(p.y * 0.9 - uTime * 0.6));
+          float w2 = cos(p.y * 2.1 - uTime * 1.4 + sin(p.x * 1.3 + uTime * 0.5));
+          vec3 N = normalize(vec3((w1 + w2) * 0.045, 1.0, (w2 - w1) * 0.045));
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+          vec3 deepCol = vec3(0.06, 0.14, 0.24);
+          vec3 col = mix(deepCol, uHorizon * 0.85, fresnel * 0.72 + 0.12);
+          // Crisp golden sunset glitter path dancing across ripples!
+          vec3 H = normalize(uSunDir + V);
+          float spec = pow(max(dot(N, H), 0.0), 64.0) * 1.35 + pow(max(dot(N, H), 0.0), 12.0) * 0.28;
+          col += uSunColor * spec;
+          float d = length(cameraPosition - vWorldPos);
+          col = mix(col, uFog, clamp(1.0 - exp(-d * 0.00085), 0.0, 0.88));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
     });
-    const lake = new THREE.Mesh(lakeGeo, lakeMat);
+
+    // Alpine lake Mirror Lake — nestled safely BELOW & BESIDE the right scenic valley overlook!
+    const lakeGeo = new THREE.CircleGeometry(210, 40);
+    lakeGeo.rotateX(-Math.PI / 2);
+    const lake = new THREE.Mesh(lakeGeo, waterMat);
     lake.position.set(startPt.x + 245, startPt.y - 34, startPt.z - 220);
     this.scene.add(lake);
 
-    // Coastal sea near finish (Costa d'Oro / Punta Stella — strictly below sea-level road!)
+    // Coastal sea near finish (Starlight Point — strictly below sea-level road!)
     const seaGeo = new THREE.PlaneGeometry(5200, 5200);
     seaGeo.rotateX(-Math.PI / 2);
-    const seaMat = new THREE.MeshStandardMaterial({
-      color: 0x17324a,
-      roughness: 0.2,
-      metalness: 0.7
-    });
-    const sea = new THREE.Mesh(seaGeo, seaMat);
+    const sea = new THREE.Mesh(seaGeo, waterMat);
     sea.position.set(endPt.x, this.route.seaY - 2.0, endPt.z - 1200);
     this.scene.add(sea);
 
@@ -933,19 +972,30 @@ export class WorldScene {
       tintTree(makeInst(new THREE.PlaneGeometry(5.6, 11.2), cyMat, cypressCardMatrices), 0xe2e4d0, 0.28);
     }
 
-    // Italian hillside villas (warm stucco walls + glowing windows + pitched terracotta roofs!)
+    // Italian hillside villas (warm tinted stucco facades + glowing windows + terracotta tiled roofs!)
     if (houseWallMatrices.length) {
       const villaTex = createVillaWallTexture();
-      makeInst(
+      const villaMesh = makeInst(
         new THREE.BoxGeometry(6.8, 6.4, 6.2),
-        new THREE.MeshStandardMaterial({ map: villaTex, roughness: 0.88 }),
+        new THREE.MeshStandardMaterial({ map: villaTex, roughness: 0.86 }),
         houseWallMatrices
       );
-      makeInst(
-        new THREE.ConeGeometry(5.6, 3.2, 4),
-        new THREE.MeshStandardMaterial({ color: 0x9b4c32, roughness: 0.85 }),
+      const roofMesh = makeInst(
+        new THREE.ConeGeometry(5.8, 3.4, 4),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.80 }),
         houseRoofMatrices
       );
+      const wallPalette = [0xf2e4cc, 0xe8cfb0, 0xdfb99c, 0xead8c8, 0xd8c8b6];
+      const roofPalette = [0xa44b30, 0x8e3f2a, 0xb25c36, 0x7c3e2c];
+      const wc = new THREE.Color();
+      for (let i = 0; i < houseWallMatrices.length; i++) {
+        wc.setHex(wallPalette[i % wallPalette.length]);
+        villaMesh.setColorAt(i, wc);
+        wc.setHex(roofPalette[(i * 3) % roofPalette.length]);
+        roofMesh.setColorAt(i, wc);
+      }
+      if (villaMesh.instanceColor) villaMesh.instanceColor.needsUpdate = true;
+      if (roofMesh.instanceColor) roofMesh.instanceColor.needsUpdate = true;
     }
 
     // Val di Rocca lit stone tunnel gallery (warm ambient interior so NEVER dark/blocked!)
@@ -988,18 +1038,30 @@ export class WorldScene {
     );
     this.scene.add(tunMesh);
 
-    // Smooth organically sculpted mossy granite boulders (removes flat low-poly faceted look!)
+    // Smooth organically sculpted granite boulders w/ subtle sunset moss-top & dark crevice shading!
     const rockGeo = new THREE.IcosahedronGeometry(1.0, 2);
     const rPos = rockGeo.attributes.position;
+    const rCol = new Float32Array(rPos.count * 3);
+    const cTmp = new THREE.Color();
     for (let i = 0; i < rPos.count; i++) {
       const vx = rPos.getX(i), vy = rPos.getY(i), vz = rPos.getZ(i);
-      const n = 0.86 + 0.18 * Math.sin(vx * 3.1 + vy * 2.3) * Math.cos(vz * 2.7 + vx);
-      rPos.setXYZ(i, vx * n, vy * (n * 0.85), vz * n);
+      const n = 0.85 + 0.19 * Math.sin(vx * 3.1 + vy * 2.3) * Math.cos(vz * 2.7 + vx);
+      rPos.setXYZ(i, vx * n, vy * (n * 0.82), vz * n);
+      const topT = Math.max(0, Math.min(1, vy * 0.65 + 0.45));
+      cTmp.setRGB(
+        0.20 + topT * 0.18,
+        0.21 + topT * 0.19,
+        0.20 + topT * 0.14
+      );
+      rCol[i * 3] = cTmp.r;
+      rCol[i * 3 + 1] = cTmp.g;
+      rCol[i * 3 + 2] = cTmp.b;
     }
+    rockGeo.setAttribute('color', new THREE.BufferAttribute(rCol, 3));
     rockGeo.computeVertexNormals();
     makeInst(
       rockGeo,
-      new THREE.MeshStandardMaterial({ color: 0x3f403d, roughness: 0.96, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.03 }),
       rockMatrices
     );
 
@@ -1201,6 +1263,12 @@ export class WorldScene {
       this.ridgeUniforms.uRim.value.set(preset.sunColor);
       this.ridgeUniforms.uSunDir.value.set(...preset.sunDir).normalize();
     }
+    if (this.waterUniforms) {
+      this.waterUniforms.uSunDir.value.set(...preset.sunDir).normalize();
+      this.waterUniforms.uSunColor.value.set(preset.sunColor);
+      this.waterUniforms.uHorizon.value.set(preset.horizon);
+      this.waterUniforms.uFog.value.set(preset.fogColor);
+    }
     this._bakeEnvironment(preset);
     this.skyPreset = preset;
   }
@@ -1213,6 +1281,7 @@ export class WorldScene {
 
   update(dt, time, camera, playerPos, playerS) {
     this.skyUniforms.uTime.value = time;
+    if (this.waterUniforms) this.waterUniforms.uTime.value = time;
     this.sky.position.copy(camera.position);
     this.mountainGroup.position.set(camera.position.x, playerPos.y - 12, camera.position.z);
     if (this.valleyFloor) {

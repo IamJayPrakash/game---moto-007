@@ -442,7 +442,7 @@ export class HUD {
       <div class="titleHead">
         <div class="brandWord">MOTO</div>
         <div class="brandSub">Sunset Pass · Garage</div>
-        <p class="brandDesc">Carve a continuous 12 km mountain-to-coast dusk highway on superbikes, cruisers, commuters, or a Baja dune buggy. Tiny download — smooth FPS on any device.</p>
+        <p class="brandDesc">Carve a 12 km mountain-to-coast dusk highway on superbikes, Enfield 350, Splendor+, Dune Buggy, Auto Rickshaw, Sidecar &amp; Horse Buggy.</p>
       </div>
       <div class="menuGrid">
         <div style="display:flex;flex-direction:column;gap:14px;">

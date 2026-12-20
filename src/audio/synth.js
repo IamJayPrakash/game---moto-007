@@ -177,6 +177,24 @@ const ENGINE_VOICES = {
     g2: 0.58, g3: 0.22, gSub: 0.72,
     drive: 4.9, screamMin: 360, screamSpan: 1450, bodyMin: 95, bodySpan: 195,
     lfoRate: 19, lfoDepth: 48.0, pulseDepth: 0.44, noiseAmt: 0.22, whine: 0.0
+  },
+  auto_tuk_tuk: {
+    // Indian Bajaj RE 198cc 3-wheeler auto-rickshaw -> brisk buzzy "putt-bzzz-putt"!
+    autoTuk: true,
+    mult: 0.65, h2: 1.0, h3: 1.5, sub: 0.5,
+    w1: 'sawtooth', w2: 'triangle', w3: 'sine',
+    g2: 0.16, g3: 0.05, gSub: 0.20,
+    drive: 2.2, screamMin: 260, screamSpan: 480, bodyMin: 130, bodySpan: 190,
+    lfoRate: 14, lfoDepth: 4.0, whine: 0.0
+  },
+  horse_gallop: {
+    // Royal horse-drawn carriage -> rhythmic wooden-road horseshoe "clip-clop-clip-clop"!
+    horse: true,
+    mult: 0.5, h2: 1.0, h3: 1.5, sub: 0.5,
+    w1: 'sine', w2: 'sine', w3: 'sine',
+    g2: 0, g3: 0, gSub: 0,
+    drive: 1.0, screamMin: 100, screamSpan: 100, bodyMin: 100, bodySpan: 100,
+    lfoRate: 1, lfoDepth: 0, whine: 0.0
   }
 };
 
@@ -855,6 +873,39 @@ export class MotoAudio {
     }
   }
 
+  /** Rhythmic horseshoe "clip-clop" hoofbeats for the Royal Horse Buggy! */
+  _triggerHoofbeat(step, speedMs) {
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const vol = Math.min(0.45, 0.14 + (speedMs / 35) * 0.30);
+    // Alternating hollow "clip" (higher freq) and "clop" (lower woody freq)!
+    const pitch = [920, 740, 1020, 680][step % 4];
+    const osc = ctx.createOscillator();
+    const flt = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.48, now + 0.028);
+    flt.type = 'bandpass';
+    flt.frequency.setValueAtTime(pitch * 1.15, now);
+    flt.Q.value = 3.2;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
+    osc.connect(flt); flt.connect(g); g.connect(this.comp);
+    osc.start(now); osc.stop(now + 0.048);
+
+    if (this.noiseBuf) {
+      const click = ctx.createBufferSource(); click.buffer = this.noiseBuf;
+      const cf = ctx.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = pitch * 1.8; cf.Q.value = 2.4;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(vol * 0.42, now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
+      click.connect(cf); cf.connect(cg); cg.connect(this.comp);
+      click.start(now, Math.random() * 1.2, 0.022);
+    }
+  }
+
   update({ dt = 0.016, active, rpm, throttle, speedMs, slip, boostActive, shiftCut, scrape }) {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -871,6 +922,56 @@ export class MotoAudio {
     }
 
     const v = ENGINE_VOICES[this.voiceKey] || ENGINE_VOICES.ducati_v4;
+
+    // Distinct Royal Horse Buggy "clip-clop" hoofbeats synced to carriage speed!
+    if (v.horse) {
+      this.engineBus.gain.setTargetAtTime(0, now, 0.05);
+      this.whineGain.gain.setTargetAtTime(0, now, 0.05);
+      if (this.pulseLfoGain) this.pulseLfoGain.gain.setTargetAtTime(0, now, 0.03);
+      if (this.exhNoiseGain) this.exhNoiseGain.gain.setTargetAtTime(0, now, 0.03);
+      if (speedMs > 0.6) {
+        const pace = Math.max(0.075, Math.min(0.28, 0.28 - (speedMs / 38) * 0.19));
+        this.thumpTimer -= dt;
+        if (this.thumpTimer <= 0) {
+          this.hoofStep = (this.hoofStep || 0) + 1;
+          this._triggerHoofbeat(this.hoofStep, speedMs);
+          this.thumpTimer += pace * (this.hoofStep % 2 === 0 ? 1.18 : 0.82);
+        }
+      }
+      const speedNorm = Math.min(1, speedMs / 86);
+      this.windFilter.frequency.setTargetAtTime(260 + speedNorm * 1100, now, 0.05);
+      this.windGain.gain.setTargetAtTime(speedNorm * speedNorm * 0.16, now, 0.05);
+      this.tireGain.gain.setTargetAtTime(Math.min(0.14, speedNorm * 0.08 + scrape * 0.24), now, 0.05);
+      return;
+    }
+
+    // Distinct Indian Auto-Rickshaw 3-wheeler brisk putt-buzz!
+    if (v.autoTuk) {
+      const humFreq = Math.max(38, (rpm / 60) * 0.82);
+      this.osc1.frequency.setTargetAtTime(humFreq, now, 0.02);
+      this.oscSub.frequency.setTargetAtTime(humFreq * 0.5, now, 0.02);
+      this.whineGain.gain.setTargetAtTime(0, now, 0.04);
+      this.screamFilter.frequency.setTargetAtTime(340 + (rpm / 5800) * 420, now, 0.04);
+      this.bodyFilter.frequency.setTargetAtTime(160 + (rpm / 5800) * 180, now, 0.04);
+      if (this.pulseLfoGain) this.pulseLfoGain.gain.setTargetAtTime(0.015, now, 0.04);
+      if (this.exhNoiseGain) this.exhNoiseGain.gain.setTargetAtTime(0.03 + throttle * 0.05, now, 0.04);
+      this.engineBus.gain.setTargetAtTime((0.045 + throttle * 0.075) * (shiftCut ? 0.25 : 1), now, 0.03);
+      if (!shiftCut) {
+        const period = Math.max(0.020, 96 / Math.max(850, rpm));
+        this.thumpTimer -= dt;
+        let guard = 0;
+        while (this.thumpTimer <= 0 && guard < 3) {
+          this._triggerCommuterPutt(rpm * 1.15, throttle * 1.1, boostActive);
+          this.thumpTimer += period * (0.94 + Math.random() * 0.12);
+          guard++;
+        }
+      }
+      const speedNorm = Math.min(1, speedMs / 86);
+      this.windFilter.frequency.setTargetAtTime(280 + speedNorm * 1300, now, 0.05);
+      this.windGain.gain.setTargetAtTime(speedNorm * speedNorm * 0.18, now, 0.05);
+      this.tireGain.gain.setTargetAtTime(Math.min(0.22, slip * 0.16 + scrape * 0.34), now, 0.04);
+      return;
+    }
 
     // Distinct Hero Splendor+ 97.2cc commuter "tuk-tuk-tuk" small-single mode!
     if (v.commuter) {
