@@ -558,6 +558,10 @@ function loop(now) {
     accumulator += rawDt;
     while (accumulator >= FIXED_DT) {
       bike.step(FIXED_DT, inp, settings.transmission);
+      if (bike.autoRecovered) {
+        hud.setSignal('BACK ON TRACK');
+        signalTimer = 1.0;
+      }
       if (bike.gear !== lastGear) {
         if (bike.gear > lastGear) audio.playPop(0.85);
         else audio.playPop(0.55);

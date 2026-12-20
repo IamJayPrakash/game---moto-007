@@ -363,6 +363,52 @@ export class WorldScene {
     this.scene.add(lhGroup);
   }
 
+  /**
+   * SINGLE SOURCE OF TRUTH for terrain geometry height AND every tree/rock/villa placement!
+   * Guarantees zero floating trees and zero terrain-over-road clipping anywhere on the 12 km pass.
+   */
+  _terrainMetrics(i, off) {
+    const hw = ROAD_HALF_WIDTH;
+    const s = i * this.route.step;
+    const stageIdx = this.route.stageIndexAt(s);
+    const py = this.route.py[i];
+    const bk = Math.sin(this.route.bank[i]);
+    const curv = this.route.curv[i];
+    const curvAbs = Math.abs(curv);
+    const safeMax = Math.max(14, Math.min(95, 0.58 / Math.max(0.004, curvAbs)));
+    const insideSide = curv > 0 ? -1 : 1;
+
+    let effOff = off;
+    if (Math.sign(effOff) === insideSide && Math.abs(effOff) > safeMax) {
+      effOff = insideSide * safeMax;
+    } else if (Math.abs(effOff) > 48 && curvAbs > 0.0032) {
+      effOff = Math.sign(effOff) * Math.min(Math.abs(effOff), Math.max(24, safeMax));
+    }
+
+    let wy = py + Math.min(Math.max(effOff, -hw), hw) * bk;
+    const dist = Math.abs(effOff) - hw;
+    if (dist > 0.2) {
+      const side = Math.sign(effOff);
+      const ridge = Math.sin(s * 0.011 + side * 0.8) * Math.cos(s * 0.0043);
+      const riseCap = curvAbs > 0.0032 ? 12 : 42;
+      if (stageIdx === 3) {
+        wy += Math.min(riseCap, Math.pow(dist * 0.11, 1.3) * 6.2);
+      } else if (stageIdx === 5) {
+        wy += side < 0
+          ? Math.min(riseCap, Math.pow(dist * 0.075, 1.18) * 4.6)
+          : -Math.min(dist * 0.48, Math.max(0, py - this.route.seaY - 1.5));
+      } else if (side < 0) {
+        wy += Math.min(riseCap, Math.pow(dist * 0.09, 1.25) * (5.5 + ridge * 2.0));
+      } else {
+        wy -= Math.pow(dist * 0.08, 1.2) * (4.6 - ridge * 1.6);
+      }
+      // Smoothly clamp shoulder strip right next to asphalt
+      if (Math.abs(off) <= hw + 0.35) wy = py - 0.10;
+      else if (Math.abs(off) <= 10.6) wy = py - 0.22;
+    }
+    return { effOff, wy, safeMax };
+  }
+
   _initRoadChunks() {
     const roadTex = createRoadTextures();
     this.roadMat = new THREE.MeshStandardMaterial({
@@ -446,46 +492,19 @@ export class WorldScene {
       for (let i = iStart; i <= iEnd; i++) {
         const s = i * step;
         const stageIdx = this.route.stageIndexAt(s);
-        const px = this.route.px[i], py = this.route.py[i], pz = this.route.pz[i];
+        const px = this.route.px[i], pz = this.route.pz[i];
         const rx = this.route.rx[i], rz = this.route.rz[i];
-        const bk = Math.sin(this.route.bank[i]);
-        const curvAbs = Math.abs(this.route.curv[i]);
-        // Curvature-safe skirt width prevents terrain mesh from ever folding across tight hairpins!
-        const safeMax = Math.max(14, Math.min(95, 0.58 / Math.max(0.004, curvAbs)));
-        const insideSide = this.route.curv[i] > 0 ? -1 : 1;
 
         for (let k = 0; k < cols; k++) {
-          let off = offsets[k];
-          if (Math.sign(off) === insideSide && Math.abs(off) > safeMax) {
-            off = insideSide * safeMax;
-          } else if (Math.abs(off) > 48 && curvAbs > 0.0032) {
-            off = Math.sign(off) * Math.min(Math.abs(off), Math.max(24, safeMax));
-          }
-          const wx = px + rx * off;
-          const wz = pz + rz * off;
-          let wy = py + Math.min(Math.max(off, -hw), hw) * bk;
-
-          const dist = Math.abs(off) - hw;
-          if (dist > 0.2) {
-            const side = Math.sign(off);
-            const ridge = Math.sin(s * 0.011 + side * 0.8) * Math.cos(s * 0.0043);
-            const noise = (seeded(i * 1.37 + k * 7.1) - 0.5) * 2.0;
-            // Cap slope rise on tight bends so a wall never hides/blocks the road ahead
-            const riseCap = curvAbs > 0.0032 ? 12 : 42;
-            if (stageIdx === 3) {
-              wy += Math.min(riseCap, Math.pow(dist * 0.11, 1.3) * 6.2) + noise * Math.min(1, dist / 20);
-            } else if (stageIdx === 5) {
-              wy += side < 0
-                ? Math.min(riseCap, Math.pow(dist * 0.075, 1.18) * 4.6) + noise
-                : -Math.min(dist * 0.48, Math.max(0, py - this.route.seaY - 1.5)) + noise * 0.5;
-            } else if (side < 0) {
-              wy += Math.min(riseCap, Math.pow(dist * 0.09, 1.25) * (5.5 + ridge * 2.0)) + noise;
-            } else {
-              wy -= Math.pow(dist * 0.08, 1.2) * (4.6 - ridge * 1.6) - noise * 0.6;
-            }
-            if (k === 4 || k === 5) wy = py - 0.1;
-            if (k === 3 || k === 6) wy = py - 0.22;
-          }
+          const rawOff = offsets[k];
+          const { effOff, wy: baseWy } = this._terrainMetrics(i, rawOff);
+          const dist = Math.abs(effOff) - hw;
+          // Small deterministic micro-noise only well away from road shoulder
+          const noise = dist > 5.5 ? (seeded(i * 1.37 + k * 7.1) - 0.5) * 1.1 : 0;
+          const wy = baseWy + noise;
+          const wx = px + rx * effOff;
+          const wz = pz + rz * effOff;
+          const off = effOff;
 
           tPos.push(wx, wy, wz);
           tUV.push(off * 0.05, s * 0.04);
@@ -719,30 +738,29 @@ export class WorldScene {
         lampGlowPositions.push(new THREE.Vector3(lx - rx * 1.1 * side, py + 6.1, lz - rz * 1.1 * side));
       }
 
-      // Italian hillside houses in San Luca (stage 2) & Punta Stella (stage 5)
+      // Italian hillside villas grounded with exact _terrainMetrics() height!
       if ((stageIdx === 2 || stageIdx === 5) && i % 10 === 0) {
         const side = seeded(i * 4.7) > 0.4 ? 1 : -1;
-        const dist = hw + 14 + seeded(i * 7.3) * 18;
-        const dOff = dist - hw;
-        const wx = px + rx * dist * side;
-        const wz = pz + rz * dist * side;
-        let wy = py;
-        if (stageIdx === 5) wy += side < 0 ? Math.pow(dOff * 0.075, 1.2) * 5.0 : -Math.min(dOff * 0.45, Math.max(0, py - 5));
-        else wy += side < 0 ? Math.pow(dOff * 0.095, 1.25) * 5.2 : -Math.pow(dOff * 0.08, 1.2) * 4.2;
+        const rawDist = hw + 15 + seeded(i * 7.3) * 16;
+        const { effOff, wy: gY, safeMax } = this._terrainMetrics(i, rawDist * side);
+        if (Math.abs(rawDist) < safeMax - 4 && Math.abs(effOff) > hw + 10) {
+          const wx = px + rx * effOff;
+          const wz = pz + rz * effOff;
+          const wScale = 1.0 + seeded(i * 9.3) * 0.55;
+          const hScale = 0.85 + seeded(i * 2.9) * 0.65;
+          // Embed foundation 1.5m into slope so villa never floats on steep hills!
+          const hy = gY + 3.2 * hScale - 1.5;
+          dummy.position.set(wx, hy, wz);
+          dummy.rotation.set(0, heading + (seeded(i * 1.9) - 0.5) * 0.4, 0);
+          dummy.scale.set(wScale, hScale, wScale);
+          dummy.updateMatrix();
+          houseWallMatrices.push(dummy.matrix.clone());
 
-        const wScale = 1.0 + seeded(i * 9.3) * 0.65;
-        const hScale = 0.85 + seeded(i * 2.9) * 0.7;
-        const hy = wy + 3.2 * hScale;
-        dummy.position.set(wx, hy, wz);
-        dummy.rotation.set(0, heading + (seeded(i * 1.9) - 0.5) * 0.4, 0);
-        dummy.scale.set(wScale, hScale, wScale);
-        dummy.updateMatrix();
-        houseWallMatrices.push(dummy.matrix.clone());
-
-        dummy.position.set(wx, hy + 3.8 * hScale, wz);
-        dummy.scale.set(wScale * 1.08, hScale * 0.65, wScale * 1.08);
-        dummy.updateMatrix();
-        houseRoofMatrices.push(dummy.matrix.clone());
+          dummy.position.set(wx, hy + 3.8 * hScale, wz);
+          dummy.scale.set(wScale * 1.08, hScale * 0.65, wScale * 1.08);
+          dummy.updateMatrix();
+          houseRoofMatrices.push(dummy.matrix.clone());
+        }
       }
 
       // Distant warm twinkling town lights in valley & coastline
@@ -753,37 +771,34 @@ export class WorldScene {
         distantLightPositions.push(new THREE.Vector3(wx, Math.max(this.route.seaY + 4, py - 24 - seeded(i * 8.1) * 35), wz));
       }
 
-      // Trees & Cypresses along both flanks (outside tunnel)
+      // Trees & Cypresses grounded EXACTLY onto the terrain mesh (ZERO floating trees!)
       if (s < 6840 || s > 7260) {
         const treeDensity = stageIdx === 1 ? 0.92 : stageIdx === 3 ? 0.25 : stageIdx === 5 ? 0.55 : 0.65;
         for (const side of [-1, 1]) {
           const r = seeded(i * 3.1 + side * 19.7);
           if (r > treeDensity) continue;
-          const dist = hw + 8.5 + seeded(i * 5.7 + side * 7.3) * 32;
-          const wx = px + rx * dist * side;
-          const wz = pz + rz * dist * side;
-          let wy = py;
-          const dOff = dist - hw;
-          if (stageIdx === 3) wy += Math.pow(dOff * 0.11, 1.35) * 7.5;
-          else if (stageIdx === 5) wy += side < 0 ? Math.pow(dOff * 0.075, 1.2) * 5.0 : -Math.min(dOff * 0.45, Math.max(0, py - 4));
-          else if (side < 0) wy += Math.pow(dOff * 0.095, 1.3) * 6.0;
-          else wy -= Math.pow(dOff * 0.08, 1.22) * 4.4;
+          const rawDist = hw + 9.0 + seeded(i * 5.7 + side * 7.3) * 28;
+          const { effOff, wy: gY, safeMax } = this._terrainMetrics(i, rawDist * side);
+          // Skip trees beyond trimmed hairpin terrain skirt!
+          if (Math.abs(rawDist) > safeMax - 2.5 || Math.abs(effOff) < hw + 6.5) continue;
+          const wx = px + rx * effOff;
+          const wz = pz + rz * effOff;
+          // Embed roots slightly (-0.75m) into slope so even sloped sides sit 100% solid!
+          const wy = gY - 0.75;
 
           const sc = 0.78 + seeded(i * 8.3 + side * 3.1) * 0.95;
           if (stageIdx === 2 || stageIdx === 5) {
-            dummy.position.set(wx, wy + 4.0 * sc, wz);
+            dummy.position.set(wx, wy + 3.6 * sc, wz);
             dummy.rotation.set(0, r * Math.PI * 2, 0);
             dummy.scale.set(sc * 0.8, sc * 1.4, sc * 0.8);
             dummy.updateMatrix();
             cypressMatrices.push(dummy.matrix.clone());
           } else {
             dummy.rotation.set(0, r * Math.PI * 2, 0);
-            // Trunk
             dummy.position.set(wx, wy + 1.0 * sc, wz);
             dummy.scale.set(sc, sc, sc);
             dummy.updateMatrix();
             pineTrunkMatrices.push(dummy.matrix.clone());
-            // 3 tiered organic bough skirts
             dummy.position.set(wx, wy + 2.8 * sc, wz);
             dummy.scale.set(sc * 1.05, sc * 0.85, sc * 1.05);
             dummy.updateMatrix();
@@ -800,20 +815,20 @@ export class WorldScene {
         }
       }
 
-      // Rocks & cliffs on inner slope / canyon
+      // Rocks & boulders embedded EXACTLY into slope using _terrainMetrics()
       if (i % 4 === 0 && (s < 6840 || s > 7260)) {
         const r = seeded(i * 11.7);
         if (r < (stageIdx === 3 ? 0.9 : 0.48)) {
           const side = stageIdx === 3 ? (seeded(i * 13.1) > 0.5 ? 1 : -1) : -1;
-          const dist = hw + 5.8 + seeded(i * 6.9) * 14;
-          const wx = px + rx * dist * side;
-          const wz = pz + rz * dist * side;
-          const dOff = dist - hw;
-          const wy = py + Math.pow(dOff * 0.095, 1.3) * 4.5 - 1.4;
-          const sx = 1.6 + seeded(i * 2.7) * 3.8;
-          const sy = 1.1 + seeded(i * 4.3) * 2.8;
-          const sz = 1.6 + seeded(i * 9.1) * 3.4;
-          dummy.position.set(wx, wy, wz);
+          const rawDist = hw + 6.2 + seeded(i * 6.9) * 14;
+          const { effOff, wy: gY, safeMax } = this._terrainMetrics(i, rawDist * side);
+          if (Math.abs(rawDist) > safeMax - 2.0) continue;
+          const wx = px + rx * effOff;
+          const wz = pz + rz * effOff;
+          const sx = 1.6 + seeded(i * 2.7) * 3.4;
+          const sy = 1.1 + seeded(i * 4.3) * 2.4;
+          const sz = 1.6 + seeded(i * 9.1) * 3.0;
+          dummy.position.set(wx, gY - 0.55, wz);
           dummy.rotation.set(seeded(i) * 0.5, seeded(i * 2) * 3.1, seeded(i * 3) * 0.4);
           dummy.scale.set(sx, sy, sz);
           dummy.updateMatrix();

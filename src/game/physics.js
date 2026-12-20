@@ -46,6 +46,8 @@ export class BikePhysics {
     this.offRoad = false;
     this.finished = false;
     this.wrongWay = false;
+    this.stuckTimer = 0;
+    this.autoRecovered = false;
 
     this.worldX = 0;
     this.worldY = 0;
@@ -63,6 +65,7 @@ export class BikePhysics {
     this.pitch = 0;
     this.speed = Math.min(this.speed, 16);
     this.slip = 0;
+    this.stuckTimer = 0;
     this._syncWorld();
   }
 
@@ -120,27 +123,33 @@ export class BikePhysics {
 
     // Longitudinal forces
     const maxSpeedMs = (spec.maxSpeedKmh / 3.6) * (this.boosting ? 1.13 : 1.0);
-    const speedRatio = Math.min(1.2, this.speed / (spec.maxSpeedKmh / 3.6));
+    // Clamp speedRatio >= 0 so Math.pow(speedRatio, 2.4) NEVER returns NaN when reversing/stopped!
+    const speedRatio = Math.max(0, Math.min(1.2, this.speed / (spec.maxSpeedKmh / 3.6)));
     const powerCut = this.shiftTimer > 0 ? 0.15 : 1.0;
 
     // Torque drops smoothly in top gears, punches brutally off the line
     const gearPunch = 1.38 - (this.gear - 1) * 0.125;
     let accel = 0;
     if (throttle > 0) {
-      const topFade = Math.max(0, 1 - Math.pow(speedRatio / (this.boosting ? 1.15 : 1.02), 2.4));
-      accel += throttle * 15.8 * spec.accel * gearPunch * (0.42 + 0.58 * topFade) * powerCut;
+      // If slightly rolling backward and player hits gas, apply strong forward braking torque first!
+      if (this.speed < 0) {
+        accel += throttle * 26.0;
+      } else {
+        const topFade = Math.max(0, 1 - Math.pow(speedRatio / (this.boosting ? 1.15 : 1.02), 2.4));
+        accel += throttle * 15.8 * spec.accel * gearPunch * (0.42 + 0.58 * topFade) * powerCut;
+      }
     }
     if (this.boosting) {
       accel += 10.5 * spec.accel;
     }
 
-    // Braking (strong MotoGP carbon-ceramic front stop!)
+    // Braking (strong MotoGP carbon-ceramic stop — cleanly stops at 0; brief gentle reverse if re-held)
     if (brake > 0) {
-      if (this.speed > 0.4) {
-        accel -= brake * 28.5 * spec.brake * (this.offRoad ? 0.65 : 1.0);
-      } else {
-        // Gentle reverse/pushback speed when stopped
-        accel -= brake * 4.5;
+      if (this.speed > 0.35) {
+        accel -= brake * 30.0 * spec.brake * (this.offRoad ? 0.65 : 1.0);
+      } else if (this.speed >= -0.05) {
+        this.speed = 0;
+        accel = 0;
       }
     }
 
@@ -149,17 +158,23 @@ export class BikePhysics {
     const rolling = this.offRoad ? 5.8 : 0.72;
     accel -= Math.sign(this.speed) * (aeroDrag + (Math.abs(this.speed) > 0.2 ? rolling : 0));
 
-    // Subtle downhill gravity assist (feels authentic descending Passo Sera!)
-    accel -= sample.ty * GRAVITY * 0.42;
+    // Subtle downhill gravity assist when moving (never creeps bike away when stopped!)
+    if (Math.abs(this.speed) > 0.45 && brake < 0.1) {
+      accel -= sample.ty * GRAVITY * 0.42;
+    }
 
     // Speed-sensitive lean scrub
     if (drift && this.speed > 10) {
       accel -= 4.8;
     }
 
+    const prevSpeed = this.speed;
     this.speed += accel * dt;
+    // Prevent braking from jumping straight into reverse in a single frame
+    if (brake > 0 && prevSpeed > 0 && this.speed < 0) this.speed = 0;
+    if (!Number.isFinite(this.speed)) this.speed = 0;
     this.speed = Math.max(-6, Math.min(maxSpeedMs, this.speed));
-    if (Math.abs(this.speed) < 0.08 && throttle < 0.05 && brake < 0.05) this.speed = 0;
+    if (Math.abs(this.speed) < 0.14 && throttle < 0.05) this.speed = 0;
 
     // --- MotoGP lean dynamics ---
     const maxLeanRad = (spec.leanMaxDeg * Math.PI) / 180;
@@ -191,8 +206,14 @@ export class BikePhysics {
     const roadCurvDelta = sample.curv * this.speed * Math.cos(this.yawRel);
     this.yawRel += (worldYawDelta - roadCurvDelta) * dt;
 
-    // Clamp excessive sideways spin for fun arcade-sim flow
-    this.yawRel = Math.max(-1.25, Math.min(1.25, this.yawRel));
+    // Gentle self-alignment at low speeds or reversing so rider can NEVER get stuck sideways!
+    if (absSpd < 5.0) {
+      this.yawRel *= Math.max(0, 1 - dt * 2.2);
+    }
+
+    // Clamp yawRel tightly enough to keep bike pointed smoothly along the pass!
+    this.yawRel = Math.max(-0.92, Math.min(0.92, this.yawRel));
+    this.wrongWay = Math.abs(this.yawRel) > 0.72;
 
     // Advance along road spline
     const ds = this.speed * Math.cos(this.yawRel) * dt;
@@ -210,23 +231,37 @@ export class BikePhysics {
       this.finished = true;
     }
 
-    // Road boundaries & forgiving guardrail glancing
+    // Road boundaries & forgiving auto-gliding guardrail deflection
     const shoulder = ROAD_HALF_WIDTH - 0.15;
-    const wall = ROAD_HALF_WIDTH + 0.55;
+    const wall = ROAD_HALF_WIDTH + 0.50;
     this.offRoad = Math.abs(this.d) > shoulder;
+    this.autoRecovered = false;
 
     if (this.d > wall) {
-      this.d = wall;
-      if (this.yawRel < 0.08) this.yawRel = Math.max(this.yawRel, 0.12);
-      this.speed *= Math.max(0.86, 1 - dt * 1.4);
-      this.lean *= 0.78;
-      this.scrapeIntensity = Math.min(1, this.speed / 28);
+      this.d = wall - 0.12;
+      this.yawRel = Math.max(0.16, this.yawRel * 0.5 + 0.14);
+      this.speed = Math.max(0, this.speed * Math.max(0.88, 1 - dt * 1.2));
+      this.lean *= 0.72;
+      this.scrapeIntensity = Math.min(1, Math.max(0.25, this.speed / 28));
     } else if (this.d < -wall) {
-      this.d = -wall;
-      if (this.yawRel > -0.08) this.yawRel = Math.min(this.yawRel, -0.12);
-      this.speed *= Math.max(0.86, 1 - dt * 1.4);
-      this.lean *= 0.78;
-      this.scrapeIntensity = Math.min(1, this.speed / 28);
+      this.d = -wall + 0.12;
+      this.yawRel = Math.min(-0.16, this.yawRel * 0.5 - 0.14);
+      this.speed = Math.max(0, this.speed * Math.max(0.88, 1 - dt * 1.2));
+      this.lean *= 0.72;
+      this.scrapeIntensity = Math.min(1, Math.max(0.25, this.speed / 28));
+    }
+
+    // Auto-fix stuck detector: if trapped near edge with low speed while pressing input -> auto-recover!
+    const tryingMove = throttle > 0.2 || brake > 0.2 || Math.abs(steerIn) > 0.2;
+    if (tryingMove && this.offRoad && absSpd < 2.2) {
+      this.stuckTimer += dt;
+      if (this.stuckTimer > 1.1) {
+        this.recover();
+        this.speed = 12; // smooth rolling recovery back into lane!
+        this.autoRecovered = true;
+      }
+    } else {
+      this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2.5);
     }
 
     // Subtle self-centering assist if sliding off road
@@ -264,7 +299,9 @@ export class BikePhysics {
     this.rpm += (targetRpm - this.rpm) * Math.min(1, dt * 18);
 
     if (transmission === 'auto' && this.shiftTimer <= 0) {
-      if (this.gear < 6 && this.rpm > spec.redlineRpm * 0.94 && throttle > 0.25) {
+      if (this.speed <= 0.5 && this.gear > 1) {
+        this.gear = 1;
+      } else if (this.gear < 6 && this.rpm > spec.redlineRpm * 0.94 && throttle > 0.25) {
         this.shiftUp();
       } else if (this.gear > 1 && this.rpm < spec.redlineRpm * 0.48 && absSpd > 2) {
         this.shiftDown();
