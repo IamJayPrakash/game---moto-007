@@ -193,10 +193,13 @@ export class BikePhysics {
     // Visual handlebar counter-steer wobble at turn-in
     this.steerVis += ((steerIn * 0.75 - this.leanVel * 0.14) - this.steerVis) * Math.min(1, dt * 14);
 
-    // Turning rate from lean angle (gentle blend for low-speed agility)
+    // Turning rate: bikes lean into curves, 4-wheel Dune Buggy steers crisply with tiny body roll!
     const signSpd = this.speed >= -0.1 ? 1 : -1;
     const absSpd = Math.abs(this.speed);
-    const highSpeedTurn = (Math.tan(this.lean) * 1.18 * spec.grip) / Math.max(absSpd, 10.5) * absSpd * 0.095;
+    const turnAngle = spec.bodyStyle === 'buggy'
+      ? steerIn * 0.88 * (0.35 + 0.65 * steerScale) * (drift ? 1.10 : 1.0)
+      : this.lean;
+    const highSpeedTurn = (Math.tan(turnAngle) * 1.18 * spec.grip) / Math.max(absSpd, 10.5) * absSpd * 0.095;
     const lowSpeedTurn = steerIn * 1.65 * Math.min(1, absSpd / 6) * Math.max(0, 1 - absSpd / 28);
     let yawRate = (highSpeedTurn + lowSpeedTurn * 0.7) * (drift ? 1.38 : 1.0) * signSpd;
 
@@ -277,8 +280,8 @@ export class BikePhysics {
       : Math.max(0, (leanRatio - 0.78) * 2.1 + (brake > 0.7 && absSpd > 18 ? 0.55 : 0));
     this.slip += (Math.min(1, targetSlip) - this.slip) * Math.min(1, dt * 10);
 
-    // Wheelie & stoppie pitch physics (classic cruisers stay planted & heavy!)
-    const pitchScale = spec.bodyStyle === 'cruiser' ? 0.36 : 1.0;
+    // Wheelie & stoppie pitch physics (classic cruisers stay planted, buggies have light rally squat!)
+    const pitchScale = spec.bodyStyle === 'buggy' ? 0.22 : spec.bodyStyle === 'cruiser' ? 0.36 : 1.0;
     let targetPitch = 0;
     if (throttle > 0.45 && this.gear <= 3 && absSpd > 5) {
       targetPitch += (throttle - 0.35) * (0.24 - (this.gear - 1) * 0.065) * (this.boosting ? 1.45 : 1.0) * pitchScale;

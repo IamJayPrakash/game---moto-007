@@ -441,8 +441,8 @@ export class HUD {
     this.overlay.innerHTML = `
       <div class="titleHead">
         <div class="brandWord">MOTO</div>
-        <div class="brandSub">Sunset Pass · Superbike</div>
-        <p class="brandDesc">Carve a continuous 12 km mountain-to-coast dusk highway on a 17,000 RPM superbike. Tiny download — smooth FPS on any device.</p>
+        <div class="brandSub">Sunset Pass · Garage</div>
+        <p class="brandDesc">Carve a continuous 12 km mountain-to-coast dusk highway on superbikes, cruisers, commuters, or a Baja dune buggy. Tiny download — smooth FPS on any device.</p>
       </div>
       <div class="menuGrid">
         <div style="display:flex;flex-direction:column;gap:14px;">
@@ -451,7 +451,7 @@ export class HUD {
             <div class="pillRow">${modeHtml}</div>
           </div>
           <div class="selectorBlock">
-            <span class="blockLabel">Superbike</span>
+            <span class="blockLabel">Vehicle</span>
             <div class="bikeRow">${bikeHtml}</div>
           </div>
         </div>

@@ -224,6 +224,9 @@ export function createBikeRig(spec, options = {}) {
   if (spec.bodyStyle === 'commuter') {
     return createCommuterRig(spec, options);
   }
+  if (spec.bodyStyle === 'buggy') {
+    return createBuggyRig(spec, options);
+  }
   const isGhost = Boolean(options.ghost);
   const isLite = Boolean(options.lite);
   const aero = spec.aero || 'ducati';
@@ -2479,6 +2482,414 @@ function createCommuterRig(spec, options = {}) {
       if (flameStrength > 0.04 && !isGhost) {
         flameMat.opacity = Math.min(0.6, flameStrength * 0.65);
         flame.scale.set(1, 0.5 + flameStrength * 0.7, 1);
+        flame.visible = true;
+      } else {
+        flame.visible = false;
+      }
+    }
+  };
+}
+
+/**
+ * Authentic Baja / Desert Off-Road Dune Buggy (4-wheel tubular roll-cage vehicle!).
+ * Features wide knobby rear tires, narrower steered front tires, gold beadlock rims,
+ * visible A-arm suspension + red coil-over shocks, Baja orange sculpted body tub & hood,
+ * matte black steel roll cage, 4-pod roof LED light bar, exposed rear flat-4 engine,
+ * twin upturned chrome stinger exhaust pipes, bucket seats, steering wheel, and rally driver!
+ */
+function createBuggyRig(spec, options = {}) {
+  const isGhost = Boolean(options.ghost);
+  const isLite = Boolean(options.lite);
+
+  const root = new THREE.Group();
+  const leanPivot = new THREE.Group();
+  const pitchPivot = new THREE.Group();
+  pitchPivot.position.set(0, 0, 0.90);
+  const body = new THREE.Group();
+  body.position.set(0, 0, -0.90);
+  leanPivot.add(pitchPivot);
+  pitchPivot.add(body);
+  root.add(leanPivot);
+
+  const mat = (color, r = 0.25, m = 0.42, extra = {}) =>
+    isGhost
+      ? new THREE.MeshBasicMaterial({ color: 0x62ecff, transparent: true, opacity: 0.3 })
+      : new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m, ...extra });
+
+  const paintMat = mat(spec.color ?? 0xe6841c, 0.24, 0.32, { envMapIntensity: 1.3 });
+  const cageMat = mat(spec.accent ?? 0x1d2228, 0.46, 0.68, { envMapIntensity: 1.1 });
+  const frameMat = mat(spec.frameColor ?? 0x20252c, 0.42, 0.58);
+  const goldMat = mat(spec.wheelRim ?? 0xe8b238, 0.22, 0.85, { envMapIntensity: 1.35 });
+  const shockMat = mat(spec.forkColor ?? 0xde4528, 0.30, 0.55);
+  const metalMat = mat(0xcad2dc, 0.22, 0.92, { envMapIntensity: 1.4 });
+  const tireMat = mat(0x14161a, 0.94, 0.03);
+  const seatMat = mat(0x1c2026, 0.82, 0.06);
+  const lampMat = isGhost ? mat(0x62ecff) : new THREE.MeshBasicMaterial({ color: 0xfff6dc });
+
+  // Ground contact shadow (wide 4-wheel footprint!)
+  let shadowMesh = null;
+  if (!isGhost) {
+    shadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.6, 3.3),
+      new THREE.MeshBasicMaterial({
+        map: _shadowTex,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4
+      })
+    );
+    shadowMesh.rotation.x = -Math.PI / 2;
+    shadowMesh.position.y = 0.025;
+    root.add(shadowMesh);
+  }
+
+  // ==================== 4 CHUNKY KNOBBY OFF-ROAD WHEELS W/ GOLD BEADLOCKS ====================
+  const makeBuggyWheel = (width, radius) => {
+    const g = new THREE.Group();
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, isLite ? 14 : 20), tireMat);
+    tire.rotation.z = Math.PI / 2;
+    g.add(tire);
+    // Subtle chunky sidewall tread blocks
+    if (!isLite) {
+      const treadGeo = new THREE.BoxGeometry(width * 0.96, 0.036, 0.068);
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const tr = new THREE.Mesh(treadGeo, tireMat);
+        tr.position.set(0, Math.cos(a) * (radius + 0.008), Math.sin(a) * (radius + 0.008));
+        tr.rotation.x = a;
+        g.add(tr);
+      }
+    }
+    // Recessed wheel barrel + gold beadlock ring + 5-spoke center
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, width + 0.012, 14), cageMat);
+    rim.rotation.z = Math.PI / 2;
+    g.add(rim);
+    const bead = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.54, 0.022, 6, 16), goldMat);
+    bead.rotation.y = Math.PI / 2;
+    bead.position.x = width * 0.51;
+    const beadIn = bead.clone();
+    beadIn.position.x = -width * 0.51;
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, width + 0.03, 10), goldMat);
+    hub.rotation.z = Math.PI / 2;
+    g.add(bead, beadIn, hub);
+    return g;
+  };
+
+  const rRad = 0.39, fRad = 0.34;
+  const rTrack = 0.88, fTrack = 0.82;
+  const rZ = 0.88, fZ = -0.92;
+
+  const rearL = makeBuggyWheel(0.28, rRad);
+  rearL.position.set(-rTrack, rRad, rZ);
+  const rearR = makeBuggyWheel(0.28, rRad);
+  rearR.position.set(rTrack, rRad, rZ);
+  body.add(rearL, rearR);
+
+  const steerPivotL = new THREE.Group();
+  steerPivotL.position.set(-fTrack, fRad, fZ);
+  const frontL = makeBuggyWheel(0.21, fRad);
+  steerPivotL.add(frontL);
+  const steerPivotR = new THREE.Group();
+  steerPivotR.position.set(fTrack, fRad, fZ);
+  const frontR = makeBuggyWheel(0.21, fRad);
+  steerPivotR.add(frontR);
+  body.add(steerPivotL, steerPivotR);
+
+  // ==================== LONG-TRAVEL WISHBONE SUSPENSION & RED COIL-OVER SHOCKS ====================
+  const tubeGeo = new THREE.CylinderGeometry(0.022, 0.022, 1, 6);
+  const addTube = (p1, p2, m = cageMat, thick = 1.0) => {
+    const t = new THREE.Mesh(tubeGeo, m);
+    alignLimb(t, p1, p2);
+    t.scale.x *= thick;
+    t.scale.z *= thick;
+    body.add(t);
+    return t;
+  };
+
+  for (const sx of [-1, 1]) {
+    // Front A-arms & red coil-over shock
+    addTube(new THREE.Vector3(sx * 0.30, 0.34, fZ - 0.14), new THREE.Vector3(sx * fTrack, fRad - 0.04, fZ), frameMat, 1.05);
+    addTube(new THREE.Vector3(sx * 0.30, 0.34, fZ + 0.16), new THREE.Vector3(sx * fTrack, fRad - 0.04, fZ), frameMat, 1.05);
+    addTube(new THREE.Vector3(sx * 0.34, 0.56, fZ), new THREE.Vector3(sx * fTrack, fRad + 0.08, fZ), frameMat, 0.85);
+    addTube(new THREE.Vector3(sx * 0.42, 0.78, fZ + 0.02), new THREE.Vector3(sx * (fTrack - 0.14), fRad + 0.02, fZ), shockMat, 1.25);
+
+    // Rear trailing arms & beefy red coil-over shock
+    addTube(new THREE.Vector3(sx * 0.38, 0.32, 0.25), new THREE.Vector3(sx * (rTrack - 0.12), rRad, rZ), frameMat, 1.25);
+    addTube(new THREE.Vector3(sx * 0.46, 0.88, rZ - 0.10), new THREE.Vector3(sx * (rTrack - 0.16), rRad + 0.04, rZ), shockMat, 1.4);
+
+    // Side rock-slider nerf bar
+    addTube(new THREE.Vector3(sx * 0.62, 0.34, -0.50), new THREE.Vector3(sx * 0.62, 0.34, 0.52), cageMat, 1.15);
+    addTube(new THREE.Vector3(sx * 0.48, 0.34, -0.50), new THREE.Vector3(sx * 0.62, 0.34, -0.50), cageMat, 1.0);
+    addTube(new THREE.Vector3(sx * 0.48, 0.34, 0.52), new THREE.Vector3(sx * 0.62, 0.34, 0.52), cageMat, 1.0);
+  }
+
+  // ==================== SCULPTED BAJA DESERT ORANGE BODY TUB & HOOD ====================
+  const floorPan = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.10, 1.88), frameMat);
+  floorPan.position.set(0, 0.32, 0.0);
+  body.add(floorPan);
+
+  // Sloped nose hood + center vent
+  const hoodStations = [
+    [-1.16, 0.58, 0.28, 0.07, 0.9, 0.9],
+    [-0.86, 0.66, 0.44, 0.12, 0.82, 0.95],
+    [-0.44, 0.74, 0.50, 0.13, 0.84, 0.95],
+    [-0.28, 0.73, 0.48, 0.12, 0.9, 0.95]
+  ];
+  body.add(new THREE.Mesh(makeLoftedShell(hoodStations, isLite ? 8 : 12), paintMat));
+
+  // Side sculpted door/body flanks + racing #88 badge!
+  const b88Tex = isGhost
+    ? null
+    : getDecalTexture('buggy_88_side', 128, 72, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = '#1b1f26';
+        ctx.beginPath();
+        ctx.roundRect(8, 8, w - 16, h - 16, 10);
+        ctx.fill();
+        ctx.strokeStyle = '#f4a34c';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'italic 900 40px Impact, "Arial Black", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('88', w / 2, h / 2 + 2);
+      });
+  const b88Mat = b88Tex ? new THREE.MeshBasicMaterial({ map: b88Tex, transparent: true, side: THREE.DoubleSide }) : goldMat;
+
+  for (const sx of [-1, 1]) {
+    const flank = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.30, 1.32), paintMat);
+    flank.position.set(sx * 0.51, 0.50, -0.02);
+    body.add(flank);
+    if (!isGhost) {
+      const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.18), b88Mat);
+      badge.position.set(sx * 0.556, 0.52, -0.06);
+      badge.rotation.y = sx * (Math.PI / 2);
+      body.add(badge);
+    }
+    // Swept rear side fender cowling
+    const rPod = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.54), paintMat);
+    rPod.position.set(sx * 0.56, 0.72, 0.76);
+    body.add(rPod);
+  }
+
+  // Front tubular bull-bar bumper + twin round off-road headlights!
+  addTube(new THREE.Vector3(-0.44, 0.50, -1.24), new THREE.Vector3(0.44, 0.50, -1.24), cageMat, 1.3);
+  addTube(new THREE.Vector3(-0.34, 0.34, -1.16), new THREE.Vector3(-0.36, 0.50, -1.24), cageMat, 1.0);
+  addTube(new THREE.Vector3(0.34, 0.34, -1.16), new THREE.Vector3(0.36, 0.50, -1.24), cageMat, 1.0);
+  for (const sx of [-0.24, 0.24]) {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, 0.09, 12), cageMat);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(sx, 0.62, -1.19);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.068, 12), lampMat);
+    lens.rotation.y = Math.PI;
+    lens.position.set(sx, 0.62, -1.238);
+    body.add(pod, lens);
+  }
+
+  // ==================== FULL TUBULAR STEEL ROLL CAGE + ROOF LED LIGHT BAR ====================
+  for (const sx of [-0.46, 0.46]) {
+    // A-pillar swept back from dash to roof
+    addTube(new THREE.Vector3(sx, 0.76, -0.34), new THREE.Vector3(sx * 0.90, 1.44, 0.08), cageMat, 1.25);
+    // Roof rail
+    addTube(new THREE.Vector3(sx * 0.90, 1.44, 0.08), new THREE.Vector3(sx * 0.90, 1.44, 0.56), cageMat, 1.25);
+    // B-pillar down behind seats
+    addTube(new THREE.Vector3(sx * 0.90, 1.44, 0.56), new THREE.Vector3(sx, 0.38, 0.62), cageMat, 1.25);
+    // Rear engine diagonal brace down to back bumper
+    addTube(new THREE.Vector3(sx * 0.90, 1.44, 0.56), new THREE.Vector3(sx * 0.92, 0.62, 1.18), cageMat, 1.15);
+  }
+  // Cross bars + rear X-brace
+  addTube(new THREE.Vector3(-0.42, 1.44, 0.08), new THREE.Vector3(0.42, 1.44, 0.08), cageMat, 1.25);
+  addTube(new THREE.Vector3(-0.42, 1.44, 0.56), new THREE.Vector3(0.42, 1.44, 0.56), cageMat, 1.25);
+  addTube(new THREE.Vector3(-0.42, 1.44, 0.56), new THREE.Vector3(0.42, 0.62, 1.18), cageMat, 0.95);
+  addTube(new THREE.Vector3(0.42, 1.44, 0.56), new THREE.Vector3(-0.42, 0.62, 1.18), cageMat, 0.95);
+  addTube(new THREE.Vector3(-0.48, 0.56, 1.20), new THREE.Vector3(0.48, 0.56, 1.20), cageMat, 1.35);
+
+  // Subtle painted Baja roof visor panel
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.036, 0.52), paintMat);
+  roof.position.set(0, 1.46, 0.32);
+  body.add(roof);
+
+  // 4-pod roof rally LED spotlight bar!
+  const lBarBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.045, 0.07), cageMat);
+  lBarBase.position.set(0, 1.50, 0.08);
+  body.add(lBarBase);
+  for (const lx of [-0.27, -0.09, 0.09, 0.27]) {
+    const spot = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.052, 0.06, 10), cageMat);
+    spot.rotation.x = Math.PI / 2;
+    spot.position.set(lx, 1.535, 0.06);
+    const lLens = new THREE.Mesh(new THREE.CircleGeometry(0.048, 10), lampMat);
+    lLens.rotation.y = Math.PI;
+    lLens.position.set(lx, 1.535, 0.028);
+    body.add(spot, lLens);
+  }
+
+  // ==================== EXPOSED REAR FLAT-4 BAJA ENGINE & TWIN STINGER EXHAUST ====================
+  const engBlock = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.30, 0.42), metalMat);
+  engBlock.position.set(0, 0.54, 0.96);
+  const fanHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.12, 12), paintMat);
+  fanHousing.position.set(0, 0.72, 0.92);
+  body.add(engBlock, fanHousing);
+
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: 0x38d0ff,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.55, 8), flameMat);
+  flame.rotation.x = Math.PI / 2 - 0.35;
+  flame.position.set(0, 0.86, 1.44);
+  body.add(flame);
+
+  for (const sx of [-0.17, 0.17]) {
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.030, 0.48, 8), metalMat);
+    pipe.rotation.x = Math.PI / 2 - 0.35;
+    pipe.position.set(sx, 0.72, 1.16);
+    body.add(pipe);
+  }
+
+  // Wide rear LED brake light bar across roll cage!
+  const tailMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0xff281c });
+  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.068, 0.045), tailMat);
+  tailBar.position.set(0, 1.10, 0.84);
+  body.add(tailBar);
+
+  let tailGlow = null;
+  let tailPool = null;
+  if (!isGhost) {
+    tailGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    tailGlow.scale.set(1.25, 0.48, 1);
+    tailGlow.position.set(0, 1.10, 0.92);
+    body.add(tailGlow);
+
+    tailPool = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 4.2),
+      new THREE.MeshBasicMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 })
+    );
+    tailPool.rotation.x = -Math.PI / 2;
+    tailPool.position.set(0, 0.04, 2.1);
+    body.add(tailPool);
+  }
+
+  // Bright wide rally headlight pool on road
+  let headBeam = null;
+  if (!isGhost && !isLite) {
+    const poolGeo = new THREE.PlaneGeometry(9.2, 30);
+    poolGeo.rotateX(-Math.PI / 2);
+    const poolMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: new THREE.Color(0xfff0ca) } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor; varying vec2 vUv;
+        void main(){
+          float w = mix(0.18, 0.50, vUv.y);
+          float side = smoothstep(1.0, 0.14, abs(vUv.x - 0.5) / w);
+          float along = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.16, vUv.y);
+          gl_FragColor = vec4(uColor, side * along * 0.28);
+        }
+      `
+    });
+    headBeam = new THREE.Mesh(poolGeo, poolMat);
+    headBeam.position.set(0, 0.045, -16.0);
+    body.add(headBeam);
+  }
+
+  // ==================== TWIN BUCKET SEATS, STEERING WHEEL & RALLY DRIVER ====================
+  for (const sx of [-0.23, 0.23]) {
+    const sBase = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.38), seatMat);
+    sBase.position.set(sx, 0.42, 0.22);
+    const sBack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.56, 0.09), seatMat);
+    sBack.position.set(sx, 0.72, 0.42);
+    sBack.rotation.x = -0.18;
+    body.add(sBase, sBack);
+  }
+
+  const dashMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0x38d0ff });
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.16, 0.12), cageMat);
+  dash.position.set(0, 0.76, -0.32);
+  body.add(dash);
+
+  const steerWheel = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.018, 8, 16), cageMat);
+  steerWheel.position.set(-0.22, 0.80, -0.18);
+  steerWheel.rotation.x = -0.38;
+  body.add(steerWheel);
+
+  const riderPivot = new THREE.Group();
+  body.add(riderPivot);
+
+  const suitMat = mat(spec.suitPrimary ?? 0x2e4e6e, 0.58, 0.08);
+  const helmMat = mat(spec.helmetColor ?? 0xf4f2eb, 0.16, 0.35, { envMapIntensity: 1.35 });
+  const visorMat = mat(spec.helmetVisor ?? 0x141922, 0.04, 0.90);
+
+  const dTorso = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.42, 0.22), suitMat);
+  dTorso.position.set(-0.22, 0.74, 0.26);
+  dTorso.rotation.x = -0.14;
+  const dHead = new THREE.Group();
+  const hShell = new THREE.Mesh(new THREE.SphereGeometry(0.125, 18, 14), helmMat);
+  hShell.scale.set(0.95, 0.98, 1.04);
+  const hVisor = new THREE.Mesh(new THREE.SphereGeometry(0.128, 16, 10, Math.PI * 1.15, Math.PI * 0.70, Math.PI * 0.30, Math.PI * 0.25), visorMat);
+  const hStripe = new THREE.Mesh(new THREE.TorusGeometry(0.123, 0.011, 6, 18, Math.PI * 0.88), paintMat);
+  hStripe.rotation.y = Math.PI / 2;
+  hStripe.rotation.z = Math.PI * 0.06;
+  dHead.add(hShell, hVisor, hStripe);
+  dHead.position.set(-0.22, 1.08, 0.22);
+  const armGeo = makeMuscularLimb(0.048, 0.042, 0.036, 8);
+  const armL = new THREE.Mesh(armGeo, suitMat);
+  alignLimb(armL, new THREE.Vector3(-0.37, 0.88, 0.22), new THREE.Vector3(-0.34, 0.81, -0.14));
+  const armR = new THREE.Mesh(armGeo, suitMat);
+  alignLimb(armR, new THREE.Vector3(-0.07, 0.88, 0.22), new THREE.Vector3(-0.10, 0.81, -0.14));
+  riderPivot.add(dTorso, dHead, armL, armR);
+
+  return {
+    root,
+    leanPivot,
+    pitchPivot,
+    body,
+    steerPivot: steerWheel,
+    frontWheel: frontL,
+    rearWheel: rearL,
+    riderPivot,
+    shadowMesh,
+    tailMat,
+    tailGlow,
+    flame,
+    flameMat,
+    dashMat,
+    headBeam,
+
+    updatePose({ wheelSpin = 0, lean = 0, steer = 0, pitch = 0, brake = 0, boost = 0, pop = 0 }) {
+      // Subtle realistic 4-wheel body roll instead of motorcycle lean!
+      leanPivot.rotation.z = -lean * 0.9;
+      pitchPivot.rotation.x = pitch;
+      steerPivotL.rotation.y = steer * 0.34;
+      steerPivotR.rotation.y = steer * 0.34;
+      steerWheel.rotation.z = steer * -0.9;
+      frontL.rotation.x = -wheelSpin;
+      frontR.rotation.x = -wheelSpin;
+      rearL.rotation.x = -wheelSpin;
+      rearR.rotation.x = -wheelSpin;
+
+      if (shadowMesh) {
+        shadowMesh.material.opacity = Math.max(0.42, 0.72 - Math.abs(pitch) * 0.5);
+      }
+      if (!isGhost && tailGlow) {
+        tailGlow.material.opacity = 0.38 + brake * 0.62;
+        tailGlow.scale.set(1.1 + brake * 0.45, 0.42 + brake * 0.32, 1);
+        tailMat.color.setHex(brake > 0.15 ? 0xff4532 : 0xcc1f18);
+        if (tailPool) tailPool.material.opacity = 0.20 + brake * 0.50;
+      }
+      const flameStrength = Math.max(boost, pop);
+      if (flameStrength > 0.04 && !isGhost) {
+        flameMat.opacity = Math.min(0.85, flameStrength);
+        flameMat.color.setHex(boost > pop ? 0x38d0ff : 0xffaa44);
+        flame.scale.set(1, 0.6 + flameStrength * 0.85, 1);
         flame.visible = true;
       } else {
         flame.visible = false;

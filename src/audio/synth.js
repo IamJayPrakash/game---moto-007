@@ -169,6 +169,14 @@ const ENGINE_VOICES = {
     g2: 0.14, g3: 0.04, gSub: 0.18,
     drive: 1.5, screamMin: 260, screamSpan: 480, bodyMin: 140, bodySpan: 210,
     lfoRate: 10, lfoDepth: 2.0, whine: 0.02
+  },
+  buggy_boxer: {
+    // Air-cooled Baja 1600cc Flat-4 Dune Buggy -> punchy uneven rally boxer rumble & open exhaust rasp!
+    mult: 1.25, h2: 0.502, h3: 1.33, sub: 0.5,
+    w1: 'sawtooth', w2: 'square', w3: 'sawtooth',
+    g2: 0.58, g3: 0.22, gSub: 0.72,
+    drive: 4.9, screamMin: 360, screamSpan: 1450, bodyMin: 95, bodySpan: 195,
+    lfoRate: 19, lfoDepth: 48.0, pulseDepth: 0.44, noiseAmt: 0.22, whine: 0.0
   }
 };
 

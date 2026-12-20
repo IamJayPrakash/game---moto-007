@@ -268,6 +268,45 @@ export const BIKES = [
     statSpeed: 48,
     statAccel: 62,
     statHandling: 74
+  },
+  {
+    id: 7,
+    name: 'Dune Buggy',
+    engineLabel: '1600cc Baja Flat-4',
+    bodyStyle: 'buggy',
+    layout: 'F4',
+    voice: 'buggy_boxer',
+    aero: 'buggy',
+    exhaust: 'twinbuggy',
+    tailAero: 'clean',
+    noseShape: 'blunt',
+    color: 0xe6841c,       // Baja Desert Orange
+    accent: 0x1d2228,      // Matte Steel Roll-Cage
+    frameColor: 0x20252c,  // Black Tubular Chassis
+    wheelRim: 0xe8b238,    // Gold Beadlock Off-Road Rims
+    forkColor: 0xde4528,   // Red Coil-Over Springs
+    suitPrimary: 0x2e4e6e, // Crisp rally suit / racing jacket
+    suitAccent: 0xf4a34c,  // Desert gold trim
+    helmetColor: 0xf4f2eb, // Bright white open-face rally helmet
+    helmetVisor: 0x141922,
+    metalness: 0.34,
+    roughness: 0.32,
+    number: '88',
+    maxSpeedKmh: 245,
+    idleRpm: 1100,
+    redlineRpm: 7200,
+    rpmScale: 38.0,
+    basePitch: 0.86,
+    accel: 1.16,
+    grip: 1.12,
+    leanMaxDeg: 6,
+    turnRate: 1.08,
+    brake: 1.06,
+    gearRatios: [2.78, 1.92, 1.42, 1.12, 0.92],
+    finalDrive: 2.65,
+    statSpeed: 64,
+    statAccel: 84,
+    statHandling: 96
   }
 ];
 
