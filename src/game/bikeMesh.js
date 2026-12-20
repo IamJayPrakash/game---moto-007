@@ -201,11 +201,11 @@ export function createBikeRig(spec, options = {}) {
   bellyPan.rotation.x = 0.06;
   body.add(bellyPan);
 
-  // Subtle side racing number stripe
-  for (const sx of [-0.245, 0.245]) {
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.11, 0.52), accentMat);
-    stripe.position.set(sx, 0.58, -0.28);
-    stripe.rotation.x = -0.22;
+  // Subtle side racing accent stripe tucked flush against sculpted fairing
+  for (const sx of [-0.228, 0.228]) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.085, 0.44), accentMat);
+    stripe.position.set(sx, 0.56, -0.26);
+    stripe.rotation.x = -0.20;
     body.add(stripe);
   }
 
@@ -216,19 +216,23 @@ export function createBikeRig(spec, options = {}) {
   nose.position.set(0, 0.74, -0.82);
   body.add(nose);
 
-  // Front mudguard hugging front tire
-  const fender = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.17, 10, 1, true, -0.65, 1.45), paintMat);
-  fender.rotation.z = Math.PI / 2;
+  // Front mudguard arching cleanly over the top of the front tire
+  const fender = new THREE.Mesh(
+    new THREE.TorusGeometry(wheelRadius + 0.02, 0.048, 6, 12, Math.PI * 0.58),
+    paintMat
+  );
   fender.rotation.y = Math.PI / 2;
+  fender.rotation.z = Math.PI * 0.21;
+  fender.scale.set(1.0, 1.0, 1.55);
   fender.position.set(0, wheelRadius - 0.68, -0.14);
   steerPivot.add(fender);
 
-  // MotoGP aero winglets on nose sides!
+  // MotoGP aero winglets tucked cleanly into nose fairing
   for (const sx of [-1, 1]) {
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.022, 0.15), accentMat);
-    wing.position.set(sx * 0.25, 0.69, -0.72);
-    wing.rotation.z = sx * -0.20;
-    wing.rotation.y = sx * -0.24;
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.018, 0.13), accentMat);
+    wing.position.set(sx * 0.20, 0.70, -0.74);
+    wing.rotation.z = sx * -0.18;
+    wing.rotation.y = sx * -0.25;
     body.add(wing);
   }
 
