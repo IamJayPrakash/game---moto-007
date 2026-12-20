@@ -1,0 +1,483 @@
+import { STAGES, BIKES, MODES, SKY_PRESETS, QUALITY_PRESETS, formatTime } from '../config.js';
+
+export class HUD {
+  constructor(route, callbacks) {
+    this.route = route;
+    this.cb = callbacks;
+
+    this.hud = document.getElementById('hud');
+    this.overlay = document.getElementById('overlay');
+
+    this.elStanding = document.getElementById('standing');
+    this.elRank = document.getElementById('rank');
+    this.elPlace = document.getElementById('place');
+    this.elNext = document.getElementById('nextStage');
+    this.elRemain = document.getElementById('remain');
+    this.elProgress = document.getElementById('progress');
+    this.elStageBanner = document.getElementById('stageBanner');
+
+    this.elTimer = document.getElementById('timer');
+    this.elDiscipline = document.getElementById('discipline');
+    this.elChrono = document.getElementById('chrono');
+    this.elBestNote = document.getElementById('bestNote');
+    this.elCamTag = document.getElementById('camTag');
+    this.elSoundBtn = document.getElementById('soundBtn');
+    this.elMusicBtn = document.getElementById('musicBtn');
+    this.elFps = document.getElementById('fpsBadge');
+
+    this.elRpmArc = document.getElementById('rpmArc');
+    this.elRpmNeedle = document.getElementById('rpmNeedle');
+    this.elBoostArc = document.getElementById('boostArc');
+    this.elBoostBtn = document.getElementById('boostBtn');
+    this.elGear = document.getElementById('gear');
+    this.elSpeed = document.getElementById('speed');
+    this.elUnits = document.getElementById('units');
+    this.elGearMode = document.getElementById('gearModeTag');
+
+    this.elLeanNeedle = document.getElementById('leanNeedle');
+    this.elLeanText = document.getElementById('leanText');
+    this.elSignal = document.getElementById('signal');
+    this.elTouch = document.getElementById('touch');
+    this.elTouchShift = document.getElementById('touchShift');
+    this.elOverview = document.getElementById('routeOverview');
+
+    this.mapCanvas = document.getElementById('map');
+    this.mapCtx = this.mapCanvas.getContext('2d');
+    this.fullCanvas = document.getElementById('fullRoute');
+    this.fullCtx = this.fullCanvas.getContext('2d');
+
+    this.bannerTimer = 0;
+    this.lastStage = -1;
+    this.mapOpen = false;
+
+    this._buildTachTicks();
+    this._bindButtons();
+  }
+
+  _buildTachTicks() {
+    const ticks = document.getElementById('rpmTicks');
+    const nums = document.getElementById('rpmNums');
+    if (!ticks || !nums) return;
+    // Sweep from 135 deg (0k) to 405 deg (16k) -> 270 deg span!
+    const cx = 132, cy = 132, rOut = 117;
+    let tickSvg = '';
+    let numSvg = '';
+    for (let k = 0; k <= 16; k++) {
+      const t = k / 16;
+      const deg = 135 + t * 270;
+      const rad = (deg * Math.PI) / 180;
+      const major = k % 2 === 0;
+      const rIn = major ? 105 : 111;
+      const x1 = cx + Math.cos(rad) * rOut;
+      const y1 = cy + Math.sin(rad) * rOut;
+      const x2 = cx + Math.cos(rad) * rIn;
+      const y2 = cy + Math.sin(rad) * rIn;
+      const stroke = k >= 14 ? '#ff6a58' : '#ffffff';
+      tickSvg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="${major ? 1.8 : 0.9}" />`;
+      if (major) {
+        const rn = 90;
+        const nx = cx + Math.cos(rad) * rn;
+        const ny = cy + Math.sin(rad) * rn + 4.5;
+        numSvg += `<text x="${nx.toFixed(1)}" y="${ny.toFixed(1)}" fill="${k >= 14 ? '#ff8575' : '#eef1f4'}">${k}</text>`;
+      }
+    }
+    ticks.innerHTML = tickSvg;
+    nums.innerHTML = numSvg;
+  }
+
+  _bindButtons() {
+    this.hud.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-do]');
+      if (!btn) return;
+      const act = btn.getAttribute('data-do');
+      if (act === 'map') {
+        this.toggleMap();
+        return;
+      }
+      this.cb.onAction(act);
+    });
+  }
+
+  toggleMap(force) {
+    this.mapOpen = typeof force === 'boolean' ? force : !this.mapOpen;
+    this.elOverview.hidden = !this.mapOpen;
+  }
+
+  showHUD(show) {
+    this.hud.hidden = !show;
+  }
+
+  setSignal(text) {
+    if (!text) {
+      this.elSignal.hidden = true;
+      this.elSignal.textContent = '';
+    } else {
+      this.elSignal.hidden = false;
+      this.elSignal.textContent = text;
+    }
+  }
+
+  syncSettings(settings, camLabel) {
+    this.elSoundBtn.setAttribute('aria-pressed', String(settings.sound));
+    this.elMusicBtn.setAttribute('aria-pressed', String(settings.music));
+    this.elUnits.textContent = settings.units === 'mph' ? 'mph' : 'km/h';
+    this.elGearMode.textContent = settings.transmission === 'manual' ? 'MAN' : 'AUTO';
+    this.elCamTag.textContent = camLabel;
+
+    const isTouchDevice = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
+    const showTouch = settings.touchMode === 'on' || (settings.touchMode === 'auto' && isTouchDevice);
+    this.elTouch.hidden = !showTouch;
+    this.elTouchShift.hidden = settings.transmission !== 'manual';
+  }
+
+  update({ bike, rivals, settings, mode, raceTime, bestTime, rank, fps }) {
+    // Stage & progress
+    const stIdx = this.route.stageIndexAt(bike.s);
+    const st = STAGES[stIdx];
+    const nextSt = STAGES[Math.min(STAGES.length - 1, stIdx + 1)];
+    if (stIdx !== this.lastStage) {
+      this.lastStage = stIdx;
+      this.elPlace.textContent = st.name;
+      this.elStageBanner.textContent = st.desc;
+      this.bannerTimer = 3.2;
+    }
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= 0.016;
+      if (this.bannerTimer <= 0) this.elStageBanner.textContent = '';
+    }
+    this.elNext.textContent = stIdx < STAGES.length - 1 ? nextSt.name : 'Finish';
+    const remKm = Math.max(0, (this.route.length - bike.s) / 1000);
+    this.elRemain.textContent = `${remKm.toFixed(1)} km`;
+    this.elProgress.style.width = `${((bike.s / this.route.length) * 100).toFixed(1)}%`;
+
+    // Standing / timer visibility
+    this.elStanding.hidden = mode !== 'race';
+    if (mode === 'race') this.elRank.textContent = String(rank);
+
+    const timed = mode === 'race' || mode === 'time';
+    this.elTimer.hidden = !timed;
+    if (timed) {
+      this.elDiscipline.textContent = mode === 'race' ? 'Road Race' : 'Time Trial';
+      this.elChrono.textContent = formatTime(raceTime);
+      this.elBestNote.textContent = bestTime ? `PB ${formatTime(bestTime)}` : '';
+    }
+
+    // Instruments
+    const kmh = bike.getSpeedKmh();
+    const dispSpd = settings.units === 'mph' ? kmh * 0.621371 : kmh;
+    this.elSpeed.textContent = String(Math.round(dispSpd));
+    this.elGear.textContent = String(bike.gear);
+
+    const rpmNorm = Math.max(0, Math.min(1, bike.rpm / 16000));
+    this.elRpmArc.setAttribute('stroke-dasharray', `${(rpmNorm * 100).toFixed(1)} 100`);
+    this.elRpmArc.setAttribute('stroke', rpmNorm > 0.88 ? '#ff4e3b' : '#ffffff');
+    // Needle sweeps -135 deg (0k) to +135 deg (16k)
+    const needleDeg = -135 + rpmNorm * 270;
+    this.elRpmNeedle.setAttribute('transform', `rotate(${needleDeg.toFixed(1)} 132 132)`);
+
+    // Boost arc & flame button
+    this.elBoostArc.setAttribute('stroke-dasharray', `${(bike.boost * 100).toFixed(1)} 100`);
+    this.elBoostBtn.classList.toggle('ready', bike.boost > 0.15);
+    this.elBoostBtn.classList.toggle('active', bike.boosting);
+
+    // Lean gauge
+    const leanDeg = Math.round(bike.getLeanDeg());
+    this.elLeanNeedle.setAttribute('transform', `rotate(${(leanDeg * 1.15).toFixed(1)} 34 32)`);
+    this.elLeanText.textContent = leanDeg === 0 ? '0°' : `${Math.abs(leanDeg)}° ${leanDeg > 0 ? 'R' : 'L'}`;
+    this.elLeanText.style.color = Math.abs(leanDeg) > 46 ? '#ff6a58' : '#f4a34c';
+
+    this.elFps.textContent = `${Math.round(fps)} FPS`;
+
+    // Minimap
+    this._drawMiniMap(bike, rivals, mode);
+    if (this.mapOpen) this._drawFullMap(bike, rivals, mode);
+  }
+
+  _drawMiniMap(bike, rivals, mode) {
+    const ctx = this.mapCtx;
+    const w = this.mapCanvas.width;
+    const h = this.mapCanvas.height;
+    const cx = w / 2, cy = h * 0.62;
+    const scale = 0.24; // pixels per meter ahead
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Clip to circle
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w / 2 - 4, 0, Math.PI * 2);
+    ctx.clip();
+
+    const ref = bike.roadSample;
+    const cosH = Math.cos(ref.heading);
+    const sinH = Math.sin(ref.heading);
+
+    const project = (wx, wz) => {
+      const dx = wx - bike.worldX;
+      const dz = wz - bike.worldZ;
+      // Rotate into road-up frame
+      const lx = dx * cosH - dz * sinH;
+      const lz = dx * sinH + dz * cosH;
+      return [cx + lx * scale, cy + lz * scale];
+    };
+
+    // Draw upcoming road spline
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(255,255,255,0.68)';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const sStart = Math.max(0, bike.s - 120);
+    const sEnd = Math.min(this.route.length, bike.s + 520);
+    let started = false;
+    for (let s = sStart; s <= sEnd; s += 16) {
+      const p = this.route.sample(s);
+      const [sx, sy] = project(p.x, p.z);
+      if (!started) { ctx.moveTo(sx, sy); started = true; }
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+
+    // Rivals
+    if (mode === 'race') {
+      ctx.fillStyle = '#64a8ff';
+      for (const r of rivals) {
+        if (Math.abs(r.s - bike.s) > 600) continue;
+        const [rx, ry] = project(r.worldX, r.worldZ);
+        ctx.beginPath();
+        ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Player chevron
+    ctx.fillStyle = '#f4a34c';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 9);
+    ctx.lineTo(cx + 6.5, cy + 7);
+    ctx.lineTo(cx, cy + 3);
+    ctx.lineTo(cx - 6.5, cy + 7);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  _drawFullMap(bike, rivals, mode) {
+    const ctx = this.fullCtx;
+    const w = this.fullCanvas.width;
+    const h = this.fullCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const b = this.route.bounds;
+    const pad = 22;
+    const rw = Math.max(1, b.maxX - b.minX);
+    const rh = Math.max(1, b.maxZ - b.minZ);
+    const sc = Math.min((w - pad * 2) / rw, (h - pad * 2) / rh);
+    const ox = (w - rw * sc) / 2 - b.minX * sc;
+    const oy = (h - rh * sc) / 2 - b.minZ * sc;
+
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+    ctx.lineWidth = 3.5;
+    for (let i = 0; i < this.route.count; i += 6) {
+      const px = this.route.px[i] * sc + ox;
+      const py = this.route.pz[i] * sc + oy;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // Finish marker
+    const end = this.route.sample(this.route.length);
+    ctx.fillStyle = '#ff4e3b';
+    ctx.beginPath();
+    ctx.arc(end.x * sc + ox, end.z * sc + oy, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rivals
+    if (mode === 'race') {
+      ctx.fillStyle = '#64a8ff';
+      for (const r of rivals) {
+        ctx.beginPath();
+        ctx.arc(r.worldX * sc + ox, r.worldZ * sc + oy, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // You
+    ctx.fillStyle = '#f4a34c';
+    ctx.beginPath();
+    ctx.arc(bike.worldX * sc + ox, bike.worldZ * sc + oy, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // ==================== OVERLAYS ====================
+  hideOverlay() {
+    this.overlay.hidden = true;
+    this.overlay.innerHTML = '';
+    this.overlay.className = '';
+  }
+
+  showTitle(settings) {
+    this.overlay.hidden = false;
+    this.overlay.className = '';
+
+    const modeHtml = Object.entries(MODES)
+      .map(
+        ([k, v]) =>
+          `<button class="modeBtn ${settings.mode === k ? 'active' : ''}" data-mode="${k}">${v.label}</button>`
+      )
+      .join('');
+
+    const bikeHtml = BIKES.map(
+      (b) => `
+      <button class="bikeBtn ${settings.bikeId === b.id ? 'active' : ''}" data-bike="${b.id}">
+        <strong><i class="swatch" style="background:#${b.color.toString(16).padStart(6, '0')}"></i>${b.name}</strong>
+        <small>${b.engineLabel}</small>
+        <div class="statBars">
+          <div class="statLine"><span>SPD</span><div class="statTrack"><i class="statFill" style="width:${b.statSpeed}%"></i></div></div>
+          <div class="statLine"><span>ACC</span><div class="statTrack"><i class="statFill" style="width:${b.statAccel}%"></i></div></div>
+          <div class="statLine"><span>GRIP</span><div class="statTrack"><i class="statFill" style="width:${b.statHandling}%"></i></div></div>
+        </div>
+      </button>`
+    ).join('');
+
+    this.overlay.innerHTML = `
+      <div class="titleHead">
+        <div class="brandWord">MOTO</div>
+        <div class="brandSub">Passo Sera · Superbike</div>
+        <p class="brandDesc">Carve a continuous 12 km Italian alpine-to-coast dusk pass on a 16,000 RPM superbike. Zero heavy downloads — tuned for smooth FPS on any device.</p>
+      </div>
+      <div class="menuGrid">
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="selectorBlock">
+            <span class="blockLabel">Mode</span>
+            <div class="pillRow">${modeHtml}</div>
+          </div>
+          <div class="selectorBlock">
+            <span class="blockLabel">Superbike</span>
+            <div class="bikeRow">${bikeHtml}</div>
+          </div>
+        </div>
+        <div class="ctaCol">
+          <button class="actionBtn" data-play="1">Ride</button>
+          <button class="secBtn" data-open-settings="1">Settings</button>
+        </div>
+      </div>
+    `;
+
+    this.overlay.querySelectorAll('[data-mode]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.cb.onSelectMode(el.getAttribute('data-mode'));
+        this.showTitle(settings);
+      })
+    );
+    this.overlay.querySelectorAll('[data-bike]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.cb.onSelectBike(Number(el.getAttribute('data-bike')));
+        this.showTitle(settings);
+      })
+    );
+    this.overlay.querySelector('[data-play]')?.addEventListener('click', () => this.cb.onPlay());
+    this.overlay.querySelector('[data-open-settings]')?.addEventListener('click', () => this.showSettings(settings, 'title'));
+  }
+
+  showPause(settings) {
+    this.overlay.hidden = false;
+    this.overlay.className = 'center';
+    this.overlay.innerHTML = `
+      <div class="modalCard">
+        <h2>Paused</h2>
+        <p class="modalSub">Passo Sera · ${MODES[settings.mode].label}</p>
+        <div class="modalActions" style="justify-content:flex-start;">
+          <button class="actionBtn" style="padding:10px 26px;font-size:14px;" data-resume="1">Resume</button>
+          <button class="secBtn" data-restart="1">Restart</button>
+          <button class="secBtn" data-settings="1">Settings</button>
+          <button class="secBtn" data-home="1">Garage</button>
+        </div>
+      </div>
+    `;
+    this.overlay.querySelector('[data-resume]')?.addEventListener('click', () => this.cb.onResume());
+    this.overlay.querySelector('[data-restart]')?.addEventListener('click', () => this.cb.onRestart());
+    this.overlay.querySelector('[data-settings]')?.addEventListener('click', () => this.showSettings(settings, 'pause'));
+    this.overlay.querySelector('[data-home]')?.addEventListener('click', () => this.cb.onHome());
+  }
+
+  showSettings(settings, backTo = 'title') {
+    this.overlay.hidden = false;
+    this.overlay.className = 'center';
+    const skyOpts = Object.entries(SKY_PRESETS)
+      .map(([k, v]) => `<option value="${k}" ${settings.sky === k ? 'selected' : ''}>${v.label}</option>`)
+      .join('');
+    const qOpts = Object.entries(QUALITY_PRESETS)
+      .map(([k, v]) => `<option value="${k}" ${settings.quality === k ? 'selected' : ''}>${v.label}</option>`)
+      .join('');
+
+    this.overlay.innerHTML = `
+      <div class="modalCard">
+        <h2>Settings</h2>
+        <p class="modalSub">Tuned for smooth performance on laptops &amp; mobile.</p>
+        <div class="settingRow"><span>Graphics Preset</span><select data-s="quality">${qOpts}</select></div>
+        <div class="settingRow"><span>Frame Limit</span><select data-s="fpsLimit">
+          <option value="60" ${settings.fpsLimit === 60 ? 'selected' : ''}>60 FPS</option>
+          <option value="30" ${settings.fpsLimit === 30 ? 'selected' : ''}>30 FPS (Battery)</option>
+          <option value="0" ${settings.fpsLimit === 0 ? 'selected' : ''}>Display Rate</option>
+        </select></div>
+        <div class="settingRow"><span>Time of Day</span><select data-s="sky">${skyOpts}</select></div>
+        <div class="settingRow"><span>Speed Units</span><select data-s="units">
+          <option value="kmh" ${settings.units === 'kmh' ? 'selected' : ''}>KM/H</option>
+          <option value="mph" ${settings.units === 'mph' ? 'selected' : ''}>MPH</option>
+        </select></div>
+        <div class="settingRow"><span>Gearbox</span><select data-s="transmission">
+          <option value="auto" ${settings.transmission === 'auto' ? 'selected' : ''}>Automatic</option>
+          <option value="manual" ${settings.transmission === 'manual' ? 'selected' : ''}>Manual (Q / E)</option>
+        </select></div>
+        <div class="settingRow"><span>Touch Controls</span><select data-s="touchMode">
+          <option value="auto" ${settings.touchMode === 'auto' ? 'selected' : ''}>Auto</option>
+          <option value="on" ${settings.touchMode === 'on' ? 'selected' : ''}>Always On</option>
+          <option value="off" ${settings.touchMode === 'off' ? 'selected' : ''}>Off</option>
+        </select></div>
+        <div class="modalActions">
+          <button class="actionBtn" style="padding:10px 26px;font-size:14px;" data-back="1">Done</button>
+        </div>
+      </div>
+    `;
+
+    this.overlay.querySelectorAll('[data-s]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const k = sel.getAttribute('data-s');
+        const v = k === 'fpsLimit' ? Number(sel.value) : sel.value;
+        this.cb.onSettingChange(k, v);
+      });
+    });
+    this.overlay.querySelector('[data-back]')?.addEventListener('click', () => {
+      if (backTo === 'pause') this.showPause(settings);
+      else this.showTitle(settings);
+    });
+  }
+
+  showFinish({ mode, time, rank, isNewBest, topSpeedKmh, units }) {
+    this.overlay.hidden = false;
+    this.overlay.className = 'center';
+    const spd = Math.round(units === 'mph' ? topSpeedKmh * 0.621371 : topSpeedKmh);
+    const title = mode === 'race' ? (rank === 1 ? 'Victory!' : `Finished P${rank}`) : 'Punta Stella';
+    this.overlay.innerHTML = `
+      <div class="modalCard">
+        <h2>${title}</h2>
+        <p class="modalSub">${isNewBest ? 'New personal best recorded!' : 'Coast reached — 12.0 km completed.'}</p>
+        <div class="resultGrid">
+          <div class="resultStat"><span>Time</span><strong>${formatTime(time)}</strong></div>
+          <div class="resultStat"><span>${mode === 'race' ? 'Place' : 'Mode'}</span><strong>${mode === 'race' ? `${rank} / 6` : MODES[mode].label}</strong></div>
+          <div class="resultStat"><span>Top ${units.toUpperCase()}</span><strong>${spd}</strong></div>
+        </div>
+        <div class="modalActions">
+          <button class="secBtn" data-home="1">Garage</button>
+          <button class="actionBtn" style="padding:10px 26px;font-size:14px;" data-restart="1">Ride Again</button>
+        </div>
+      </div>
+    `;
+    this.overlay.querySelector('[data-home]')?.addEventListener('click', () => this.cb.onHome());
+    this.overlay.querySelector('[data-restart]')?.addEventListener('click', () => this.cb.onRestart());
+  }
+}

@@ -1,0 +1,876 @@
+import * as THREE from 'three';
+import { SKY_PRESETS, QUALITY_PRESETS, ROAD_HALF_WIDTH, STAGES } from '../config.js';
+import {
+  createRoadTextures,
+  createTerrainTexture,
+  createGlowTexture,
+  createChevronTexture,
+  createBannerTexture,
+  createCheckerTexture
+} from './textures.js';
+
+function seeded(n) {
+  const x = Math.sin(n * 91.3458 + 47.123) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+const CHUNK_LEN = 250; // meters per road/terrain chunk (frustum + distance culled)
+
+export class WorldScene {
+  constructor(renderer, route, settings) {
+    this.renderer = renderer;
+    this.route = route;
+    this.settings = settings;
+    this.scene = new THREE.Scene();
+    this.fog = new THREE.FogExp2(SKY_PRESETS.dusk.fogColor, SKY_PRESETS.dusk.fogDensity);
+    this.scene.fog = this.fog;
+
+    this.chunks = [];
+    this.sceneryObjects = [];
+    this.lampSprites = [];
+    this.lighthouseBeam = null;
+
+    this._initLights();
+    this._initSky();
+    this._initMountains();
+    this._initWaterAndLandmarks();
+    this._initRoadChunks();
+    this._initArches();
+    this._initInstancedScenery();
+    this._initSkidPool();
+    this._initParticlePool();
+
+    this.applySky(settings.sky);
+    this.applyQuality(settings.quality);
+  }
+
+  _initLights() {
+    this.hemi = new THREE.HemisphereLight(0x8899d6, 0x6c4c3e, 1.55);
+    this.scene.add(this.hemi);
+
+    this.sun = new THREE.DirectionalLight(0xffbe82, 2.25);
+    this.sun.castShadow = false;
+    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.camera.near = 1;
+    this.sun.shadow.camera.far = 180;
+    const d = 40;
+    this.sun.shadow.camera.left = -d;
+    this.sun.shadow.camera.right = d;
+    this.sun.shadow.camera.top = d;
+    this.sun.shadow.camera.bottom = -d;
+    this.sun.shadow.bias = -0.0005;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+  }
+
+  _initSky() {
+    const geo = new THREE.SphereGeometry(950, 24, 16);
+    this.skyUniforms = {
+      uTop: { value: new THREE.Color(SKY_PRESETS.dusk.top) },
+      uMid: { value: new THREE.Color(SKY_PRESETS.dusk.mid) },
+      uHorizon: { value: new THREE.Color(SKY_PRESETS.dusk.horizon) },
+      uGround: { value: new THREE.Color(SKY_PRESETS.dusk.ground) },
+      uSunColor: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
+      uSunDir: { value: new THREE.Vector3(-0.62, 0.145, -0.77).normalize() },
+      uStarStrength: { value: SKY_PRESETS.dusk.starStrength },
+      uTime: { value: 0 }
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: this.skyUniforms,
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uTop;
+        uniform vec3 uMid;
+        uniform vec3 uHorizon;
+        uniform vec3 uGround;
+        uniform vec3 uSunColor;
+        uniform vec3 uSunDir;
+        uniform float uStarStrength;
+        uniform float uTime;
+        varying vec3 vDir;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = d.y;
+          vec3 col;
+          if (h >= 0.0) {
+            float t1 = smoothstep(0.0, 0.24, h);
+            float t2 = smoothstep(0.18, 0.78, h);
+            col = mix(uHorizon, uMid, t1);
+            col = mix(col, uTop, t2);
+          } else {
+            col = mix(uHorizon * 0.75, uGround, smoothstep(0.0, -0.35, h));
+          }
+
+          // Sun disk + warm Mie dusk halo
+          float sunDot = max(dot(d, uSunDir), 0.0);
+          col += uSunColor * pow(sunDot, 7.0) * 0.36;
+          col += uSunColor * pow(sunDot, 48.0) * 0.55;
+          col += vec3(1.0, 0.94, 0.84) * smoothstep(0.9986, 0.9994, sunDot) * 1.4;
+
+          // Subtle drifting high twilight cloud wisps
+          if (h > 0.03) {
+            vec2 cp = d.xz / (h + 0.16) * 2.1 + vec2(uTime * 0.0025, 0.0);
+            float c1 = sin(cp.x * 1.7 + sin(cp.y * 2.2)) * cos(cp.y * 1.4 + cp.x * 0.4);
+            float c2 = sin(cp.x * 3.8 - cp.y * 2.1) * 0.5;
+            float cloud = smoothstep(0.32, 0.86, (c1 + c2) * 0.5 + 0.28) * smoothstep(0.03, 0.18, h) * (1.0 - smoothstep(0.55, 0.9, h));
+            vec3 cloudCol = mix(uMid * 1.15, uSunColor * 1.08, pow(sunDot, 2.5) * 0.8 + 0.15);
+            col = mix(col, cloudCol, cloud * 0.42);
+          }
+
+          // Crisp pinpoint starfield in upper sky (circular anti-aliased stars!)
+          if (uStarStrength > 0.01 && h > 0.14) {
+            vec2 sp = d.xz / (h + 0.35) * 115.0;
+            vec2 cell = floor(sp);
+            vec2 f = fract(sp) - 0.5;
+            float s = hash21(cell);
+            if (s > 0.986) {
+              float dist = length(f - vec2(hash21(cell + 1.7) - 0.5, hash21(cell + 3.1) - 0.5) * 0.45);
+              float pin = smoothstep(0.18, 0.02, dist);
+              float twinkle = 0.6 + 0.4 * sin(uTime * 2.2 + s * 900.0);
+              col += vec3(0.92, 0.95, 1.0) * pin * twinkle * uStarStrength * smoothstep(0.14, 0.42, h);
+            }
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+
+    this.sky = new THREE.Mesh(geo, mat);
+    this.sky.frustumCulled = false;
+    this.scene.add(this.sky);
+  }
+
+  // Multi-layered smooth organic alpine mountain silhouette rings
+  _initMountains() {
+    this.mountainGroup = new THREE.Group();
+    const layers = [
+      { radius: 780, base: -95, peak: 215, color: 0x3b3857, count: 160, seed: 1.3 },
+      { radius: 600, base: -115, peak: 145, color: 0x2e2a42, count: 140, seed: 4.7 },
+      { radius: 460, base: -130, peak: 88, color: 0x252233, count: 120, seed: 8.9 }
+    ];
+    const ridgeH = (a, seed) => {
+      const n1 = Math.sin(a * 3.0 + seed) * 0.42;
+      const n2 = Math.sin(a * 7.0 - seed * 1.4) * 0.28;
+      const n3 = Math.cos(a * 13.0 + seed * 2.1) * 0.17;
+      const n4 = Math.sin(a * 23.0 + seed * 0.7) * 0.09;
+      const n5 = Math.cos(a * 39.0 - seed * 3.1) * 0.04;
+      const raw = 0.48 + n1 + n2 + n3 + n4 + n5;
+      return Math.max(0.08, Math.min(1.0, raw * raw * 0.9 + 0.12));
+    };
+    for (const l of layers) {
+      const pos = [];
+      for (let i = 0; i < l.count; i++) {
+        const a0 = (i / l.count) * Math.PI * 2;
+        const a1 = ((i + 1) / l.count) * Math.PI * 2;
+        const h0 = l.base + l.peak * ridgeH(a0, l.seed);
+        const h1 = l.base + l.peak * ridgeH(a1, l.seed);
+        const x0 = Math.cos(a0) * l.radius, z0 = Math.sin(a0) * l.radius;
+        const x1 = Math.cos(a1) * l.radius, z1 = Math.sin(a1) * l.radius;
+        pos.push(x0, l.base - 140, z0, x1, l.base - 140, z1, x0, h0, z0);
+        pos.push(x1, l.base - 140, z1, x1, h1, z1, x0, h0, z0);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshBasicMaterial({ color: l.color, fog: true });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      this.mountainGroup.add(mesh);
+    }
+    this.scene.add(this.mountainGroup);
+  }
+
+  _initWaterAndLandmarks() {
+    const startPt = this.route.sample(0);
+    const endPt = this.route.sample(this.route.length);
+
+    // Alpine lake Lago di Sera near start
+    const lakeGeo = new THREE.CircleGeometry(620, 32);
+    lakeGeo.rotateX(-Math.PI / 2);
+    const lakeMat = new THREE.MeshStandardMaterial({
+      color: 0x1c3a52,
+      roughness: 0.16,
+      metalness: 0.65
+    });
+    const lake = new THREE.Mesh(lakeGeo, lakeMat);
+    lake.position.set(startPt.x - 190, this.route.lakeY, startPt.z - 520);
+    this.scene.add(lake);
+
+    // Coastal sea near finish (Costa d'Oro / Punta Stella)
+    const seaGeo = new THREE.PlaneGeometry(5200, 5200);
+    seaGeo.rotateX(-Math.PI / 2);
+    const seaMat = new THREE.MeshStandardMaterial({
+      color: 0x17324a,
+      roughness: 0.2,
+      metalness: 0.7
+    });
+    const sea = new THREE.Mesh(seaGeo, seaMat);
+    sea.position.set(endPt.x, this.route.seaY, endPt.z - 1200);
+    this.scene.add(sea);
+
+    // Iconic Punta Stella Lighthouse at the finish
+    const lhGroup = new THREE.Group();
+    const towerMat = new THREE.MeshStandardMaterial({ color: 0xedeae0, roughness: 0.75 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xc93b2a, roughness: 0.65 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.8, 12, 12), towerMat);
+    base.position.y = 6;
+    const mid = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.2, 9, 12), stripeMat);
+    mid.position.y = 16.5;
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, 7, 12), towerMat);
+    top.position.y = 24.5;
+    const lantern = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.7, 1.7, 3.2, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffe4a1 })
+    );
+    lantern.position.y = 29.6;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.8, 3.0, 10), stripeMat);
+    roof.position.y = 32.5;
+    lhGroup.add(base, mid, top, lantern, roof);
+
+    // Rotating volumetric light beam cones
+    const beamGeo = new THREE.ConeGeometry(16, 160, 12, 1, true);
+    beamGeo.translate(0, -80, 0);
+    beamGeo.rotateZ(Math.PI / 2);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xffd58a,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const beamPivot = new THREE.Group();
+    beamPivot.position.y = 29.6;
+    const b1 = new THREE.Mesh(beamGeo, beamMat);
+    const b2 = new THREE.Mesh(beamGeo, beamMat);
+    b2.rotation.y = Math.PI;
+    beamPivot.add(b1, b2);
+    lhGroup.add(beamPivot);
+    this.lighthouseBeam = beamPivot;
+
+    // Place lighthouse on coastal headland beside finish straight
+    lhGroup.position.set(
+      endPt.x + endPt.rx * 36 + endPt.tx * 70,
+      endPt.y - 2,
+      endPt.z + endPt.rz * 36 + endPt.tz * 70
+    );
+    this.scene.add(lhGroup);
+  }
+
+  _initRoadChunks() {
+    const roadTex = createRoadTextures();
+    this.roadMat = new THREE.MeshStandardMaterial({
+      map: roadTex.map,
+      roughnessMap: roadTex.roughnessMap,
+      roughness: 0.82,
+      metalness: 0.08
+    });
+
+    const terrainTex = createTerrainTexture();
+    this.terrainMat = new THREE.MeshStandardMaterial({
+      map: terrainTex,
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.02
+    });
+
+    this.railMat = new THREE.MeshStandardMaterial({
+      color: 0xadb4be,
+      roughness: 0.45,
+      metalness: 0.65
+    });
+
+    const step = this.route.step;
+    const stepsPerChunk = Math.floor(CHUNK_LEN / step);
+    const numChunks = Math.ceil((this.route.count - 1) / stepsPerChunk);
+
+    for (let c = 0; c < numChunks; c++) {
+      const iStart = c * stepsPerChunk;
+      const iEnd = Math.min(this.route.count - 1, iStart + stepsPerChunk);
+      const midI = Math.floor((iStart + iEnd) * 0.5);
+      const sMid = midI * step;
+
+      const group = new THREE.Group();
+
+      // --- Road ribbon ---
+      const rPos = [];
+      const rUV = [];
+      const rIdx = [];
+      const hw = ROAD_HALF_WIDTH;
+      let v = 0;
+      for (let i = iStart; i <= iEnd; i++) {
+        const px = this.route.px[i], py = this.route.py[i], pz = this.route.pz[i];
+        const rx = this.route.rx[i], rz = this.route.rz[i];
+        const bk = Math.sin(this.route.bank[i]);
+        const dy = hw * bk;
+        rPos.push(px - rx * hw, py - dy, pz - rz * hw);
+        rPos.push(px + rx * hw, py + dy, pz + rz * hw);
+        rUV.push(0, v * 0.08, 1, v * 0.08);
+        if (i < iEnd) {
+          const base = (i - iStart) * 2;
+          rIdx.push(base, base + 1, base + 2);
+          rIdx.push(base + 1, base + 3, base + 2);
+        }
+        v += step;
+      }
+      const roadGeo = new THREE.BufferGeometry();
+      roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+      roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUV, 2));
+      roadGeo.setIndex(rIdx);
+      roadGeo.computeVertexNormals();
+      const roadMesh = new THREE.Mesh(roadGeo, this.roadMat);
+      roadMesh.receiveShadow = true;
+      group.add(roadMesh);
+
+      // --- Terrain flanking shoulders & dramatic alpine slopes ---
+      const tPos = [];
+      const tCol = [];
+      const tUV = [];
+      const tIdx = [];
+      const offsets = [-95, -52, -24, -10.5, -hw - 0.15, hw + 0.15, 10.5, 24, 52, 95];
+      const cols = offsets.length;
+      const color = new THREE.Color();
+
+      for (let i = iStart; i <= iEnd; i++) {
+        const s = i * step;
+        const stageIdx = this.route.stageIndexAt(s);
+        const px = this.route.px[i], py = this.route.py[i], pz = this.route.pz[i];
+        const rx = this.route.rx[i], rz = this.route.rz[i];
+        const bk = Math.sin(this.route.bank[i]);
+
+        for (let k = 0; k < cols; k++) {
+          const off = offsets[k];
+          const wx = px + rx * off;
+          const wz = pz + rz * off;
+          let wy = py + Math.min(Math.max(off, -hw), hw) * bk;
+
+          const dist = Math.abs(off) - hw;
+          if (dist > 0.2) {
+            const side = Math.sign(off);
+            const ridge = Math.sin(s * 0.011 + side * 0.8) * Math.cos(s * 0.0043);
+            const noise = (seeded(i * 1.37 + k * 7.1) - 0.5) * 2.2;
+            // Left side rises into alpine cliff walls; right side drops into scenic valley!
+            if (stageIdx === 3) {
+              // Canyon / Val di Rocca: steep rock walls both sides
+              wy += Math.pow(dist * 0.11, 1.35) * 7.5 + noise * Math.min(1, dist / 20);
+            } else if (stageIdx === 5) {
+              // Coastal descent: slopes down gently toward the sea on the right
+              wy += side < 0
+                ? Math.pow(dist * 0.075, 1.2) * 5.0 + noise
+                : -Math.min(dist * 0.48, Math.max(0, py - this.route.seaY - 1.5)) + noise * 0.5;
+            } else if (side < 0) {
+              // Mountain rock slope rising left
+              wy += Math.pow(dist * 0.095, 1.3) * (6.2 + ridge * 2.4) + noise;
+            } else {
+              // Scenic valley drop-off right
+              wy -= Math.pow(dist * 0.08, 1.22) * (4.6 - ridge * 1.8) - noise * 0.7;
+            }
+            if (k === 4 || k === 5) wy -= 0.08;
+            if (k === 3 || k === 6) wy = py - 0.15;
+          }
+
+          tPos.push(wx, wy, wz);
+          tUV.push(off * 0.05, s * 0.04);
+
+          // Biome-tinted vertex colors (lifted slightly so alpine dusk slopes show rich depth instead of black!)
+          if (k === 3 || k === 4 || k === 5 || k === 6) {
+            color.setHex(0x887969); // warm gravel shoulder
+          } else if (stageIdx === 3) {
+            color.setHex(dist > 18 ? 0x90868a : 0x766d68); // granite canyon
+          } else if (stageIdx === 1) {
+            color.setHex(0x4b6a48); // Bosco Verde deep pine
+          } else if (stageIdx === 5) {
+            color.setHex(off > 0 ? 0x8f7f69 : 0x677650); // coastal ochre & olive
+          } else {
+            color.setHex(dist > 30 ? 0x7b7882 : 0x5c6e50); // alpine meadow -> twilight slate
+          }
+          tCol.push(color.r, color.g, color.b);
+        }
+
+        if (i < iEnd) {
+          const row0 = (i - iStart) * cols;
+          const row1 = row0 + cols;
+          for (let k = 0; k < cols - 1; k++) {
+            // Skip road middle quad (k=4 -> k=5)
+            if (k === 4) continue;
+            tIdx.push(row0 + k, row0 + k + 1, row1 + k);
+            tIdx.push(row0 + k + 1, row1 + k + 1, row1 + k);
+          }
+        }
+      }
+      const terrGeo = new THREE.BufferGeometry();
+      terrGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+      terrGeo.setAttribute('color', new THREE.Float32BufferAttribute(tCol, 3));
+      terrGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tUV, 2));
+      terrGeo.setIndex(tIdx);
+      terrGeo.computeVertexNormals();
+      const terrMesh = new THREE.Mesh(terrGeo, this.terrainMat);
+      terrMesh.receiveShadow = true;
+      group.add(terrMesh);
+
+      // --- Guardrail steel ribbon on both outer edges ---
+      const gPos = [];
+      const gIdx = [];
+      const railOff = hw + 0.85;
+      for (const side of [-1, 1]) {
+        const baseOff = gPos.length / 3;
+        for (let i = iStart; i <= iEnd; i++) {
+          const px = this.route.px[i], py = this.route.py[i], pz = this.route.pz[i];
+          const rx = this.route.rx[i], rz = this.route.rz[i];
+          const wx = px + rx * railOff * side;
+          const wz = pz + rz * railOff * side;
+          gPos.push(wx, py + 0.36, wz);
+          gPos.push(wx, py + 0.72, wz);
+          if (i < iEnd) {
+            const b = baseOff + (i - iStart) * 2;
+            gIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+          }
+        }
+      }
+      const railGeo = new THREE.BufferGeometry();
+      railGeo.setAttribute('position', new THREE.Float32BufferAttribute(gPos, 3));
+      railGeo.setIndex(gIdx);
+      railGeo.computeVertexNormals();
+      const railMesh = new THREE.Mesh(railGeo, this.railMat);
+      group.add(railMesh);
+
+      this.scene.add(group);
+      this.chunks.push({
+        group,
+        sStart: iStart * step,
+        sEnd: iEnd * step,
+        sMid
+      });
+    }
+  }
+
+  _initArches() {
+    const checkerTex = createCheckerTexture();
+    const buildArch = (s, label, isFinish = false) => {
+      const pt = this.route.sample(s);
+      const group = new THREE.Group();
+      group.position.set(pt.x, pt.y, pt.z);
+      group.rotation.y = pt.heading;
+
+      const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1b2230, roughness: 0.45, metalness: 0.6 });
+      const span = ROAD_HALF_WIDTH * 2 + 2.2;
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 6.8, 0.85), pillarMat);
+      pL.position.set(-span / 2, 3.4, 0);
+      const pR = pL.clone();
+      pR.position.x = span / 2;
+
+      const bannerTex = createBannerTexture(label);
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(span + 0.8, 1.55, 0.55),
+        new THREE.MeshBasicMaterial({ map: bannerTex })
+      );
+      board.position.set(0, 6.3, 0);
+
+      // Subtle glowing accent strip
+      const strip = new THREE.Mesh(
+        new THREE.BoxGeometry(span, 0.14, 0.6),
+        new THREE.MeshBasicMaterial({ color: isFinish ? 0xf4a34c : 0xe0522b })
+      );
+      strip.position.set(0, 5.45, 0);
+
+      // Checkered stripe painted flush on asphalt
+      const line = new THREE.Mesh(
+        new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2 - 0.5, 1.8),
+        new THREE.MeshBasicMaterial({ map: checkerTex, polygonOffset: true, polygonOffsetFactor: -2 })
+      );
+      line.rotation.x = -Math.PI / 2;
+      line.position.y = 0.03;
+
+      group.add(pL, pR, board, strip, line);
+      this.scene.add(group);
+    };
+
+    buildArch(14, 'PASSO SERA · START', false);
+    buildArch(this.route.length - 18, 'PUNTA STELLA · FINISH', true);
+
+    // Stage marker arches (lightweight slender truss)
+    for (let i = 1; i < STAGES.length; i++) {
+      const pt = this.route.sample(STAGES[i].start);
+      const g = new THREE.Group();
+      g.position.set(pt.x, pt.y, pt.z);
+      g.rotation.y = pt.heading;
+      const mat = new THREE.MeshBasicMaterial({ map: createBannerTexture(STAGES[i].name.toUpperCase()) });
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.05, 0.25), mat);
+      sign.position.set(0, 5.8, 0);
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a313e, metalness: 0.7, roughness: 0.4 });
+      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 6.2, 6), poleMat);
+      l.position.set(-ROAD_HALF_WIDTH - 1.1, 3.1, 0);
+      const r = l.clone();
+      r.position.x = ROAD_HALF_WIDTH + 1.1;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2 + 2.4, 0.18, 0.18), poleMat);
+      bar.position.set(0, 5.8, 0);
+      g.add(l, r, bar, sign);
+      this.scene.add(g);
+    }
+  }
+
+  _initInstancedScenery() {
+    const dummy = new THREE.Object3D();
+    const glowTex = createGlowTexture('rgba(255,222,168,1)', 'rgba(255,152,65,0.48)');
+
+    // 1. Alpine Pines (two stacked low-poly cones + dark trunk — super crisp, zero alpha cost)
+    const pineMatrices = [];
+    const pineTrunkMatrices = [];
+    const cypressMatrices = [];
+    const rockMatrices = [];
+    const postMatrices = [];
+    const lampMatrices = [];
+    const lampGlowPositions = [];
+    const chevronMatrices = [];
+
+    const hw = ROAD_HALF_WIDTH;
+    for (let i = 0; i < this.route.count; i += 2) {
+      const s = i * this.route.step;
+      const stageIdx = this.route.stageIndexAt(s);
+      const px = this.route.px[i], py = this.route.py[i], pz = this.route.pz[i];
+      const rx = this.route.rx[i], rz = this.route.rz[i];
+      const heading = this.route.heading[i];
+      const curv = this.route.curv[i];
+
+      // Guardrail posts every 8m
+      for (const side of [-1, 1]) {
+        dummy.position.set(px + rx * (hw + 0.88) * side, py + 0.36, pz + rz * (hw + 0.88) * side);
+        dummy.rotation.set(0, heading, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        postMatrices.push(dummy.matrix.clone());
+      }
+
+      // Curve warning chevrons on outside of sharp bends
+      if (Math.abs(curv) > 0.0033 && i % 4 === 0) {
+        const outside = curv > 0 ? 1 : -1;
+        dummy.position.set(px + rx * (hw + 1.5) * outside, py + 1.15, pz + rz * (hw + 1.5) * outside);
+        dummy.rotation.set(0, heading + (outside > 0 ? -0.15 : Math.PI + 0.15), 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        chevronMatrices.push(dummy.matrix.clone());
+      }
+
+      // Roadside dusk streetlamps (denser in San Luca & Punta Stella)
+      const lampEvery = stageIdx === 2 || stageIdx === 5 ? 8 : 14;
+      if (i % lampEvery === 0 && s > 60 && s < this.route.length - 60) {
+        const side = (i / lampEvery) % 2 === 0 ? -1 : 1;
+        const lx = px + rx * (hw + 1.35) * side;
+        const lz = pz + rz * (hw + 1.35) * side;
+        dummy.position.set(lx, py + 3.2, lz);
+        dummy.rotation.set(0, heading + (side > 0 ? Math.PI : 0), 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        lampMatrices.push(dummy.matrix.clone());
+        lampGlowPositions.push(new THREE.Vector3(lx - rx * 1.1 * side, py + 6.1, lz - rz * 1.1 * side));
+      }
+
+      // Trees & Cypresses along both flanks
+      const treeDensity = stageIdx === 1 ? 0.92 : stageIdx === 3 ? 0.25 : stageIdx === 5 ? 0.55 : 0.65;
+      for (const side of [-1, 1]) {
+        const r = seeded(i * 3.1 + side * 19.7);
+        if (r > treeDensity) continue;
+        const dist = hw + 8.5 + seeded(i * 5.7 + side * 7.3) * 32;
+        const wx = px + rx * dist * side;
+        const wz = pz + rz * dist * side;
+        // Approximate terrain height to plant firmly
+        let wy = py;
+        const dOff = dist - hw;
+        if (stageIdx === 3) wy += Math.pow(dOff * 0.11, 1.35) * 7.5;
+        else if (stageIdx === 5) wy += side < 0 ? Math.pow(dOff * 0.075, 1.2) * 5.0 : -Math.min(dOff * 0.45, Math.max(0, py - 4));
+        else if (side < 0) wy += Math.pow(dOff * 0.095, 1.3) * 6.0;
+        else wy -= Math.pow(dOff * 0.08, 1.22) * 4.4;
+
+        const sc = 0.8 + seeded(i * 8.3 + side * 3.1) * 0.95;
+        if (stageIdx === 2 || stageIdx === 5) {
+          dummy.position.set(wx, wy + 3.6 * sc, wz);
+          dummy.rotation.set(0, r * Math.PI * 2, 0);
+          dummy.scale.set(sc * 0.85, sc * 1.25, sc * 0.85);
+          dummy.updateMatrix();
+          cypressMatrices.push(dummy.matrix.clone());
+        } else {
+          dummy.position.set(wx, wy + 4.4 * sc, wz);
+          dummy.rotation.set(0, r * Math.PI * 2, 0);
+          dummy.scale.set(sc, sc, sc);
+          dummy.updateMatrix();
+          pineMatrices.push(dummy.matrix.clone());
+
+          dummy.position.set(wx, wy + 1.1 * sc, wz);
+          dummy.scale.set(sc, sc, sc);
+          dummy.updateMatrix();
+          pineTrunkMatrices.push(dummy.matrix.clone());
+        }
+      }
+
+      // Rocks & cliffs on inner slope / canyon
+      if (i % 4 === 0) {
+        const r = seeded(i * 11.7);
+        if (r < (stageIdx === 3 ? 0.9 : 0.48)) {
+          const side = stageIdx === 3 ? (seeded(i * 13.1) > 0.5 ? 1 : -1) : -1;
+          const dist = hw + 5.8 + seeded(i * 6.9) * 14;
+          const wx = px + rx * dist * side;
+          const wz = pz + rz * dist * side;
+          const dOff = dist - hw;
+          const wy = py + Math.pow(dOff * 0.095, 1.25) * 5.2;
+          const sx = 1.6 + seeded(i * 2.7) * 3.8;
+          const sy = 1.1 + seeded(i * 4.3) * 2.8;
+          const sz = 1.6 + seeded(i * 9.1) * 3.4;
+          dummy.position.set(wx, wy + sy * 0.3, wz);
+          dummy.rotation.set(seeded(i) * 0.5, seeded(i * 2) * 3.1, seeded(i * 3) * 0.4);
+          dummy.scale.set(sx, sy, sz);
+          dummy.updateMatrix();
+          rockMatrices.push(dummy.matrix.clone());
+        }
+      }
+    }
+
+    const makeInst = (geo, mat, mats) => {
+      const m = new THREE.InstancedMesh(geo, mat, mats.length);
+      for (let i = 0; i < mats.length; i++) m.setMatrixAt(i, mats[i]);
+      m.instanceMatrix.needsUpdate = true;
+      m.frustumCulled = false;
+      this.scene.add(m);
+      this.sceneryObjects.push(m);
+      return m;
+    };
+
+    // Guardrail posts
+    makeInst(
+      new THREE.BoxGeometry(0.11, 0.78, 0.11),
+      new THREE.MeshStandardMaterial({ color: 0x626b75, roughness: 0.65, metalness: 0.5 }),
+      postMatrices
+    );
+
+    // Pines
+    const pineGeo = new THREE.ConeGeometry(2.6, 6.8, 6);
+    makeInst(
+      pineGeo,
+      new THREE.MeshStandardMaterial({ color: 0x263f2e, roughness: 0.92 }),
+      pineMatrices
+    );
+    makeInst(
+      new THREE.CylinderGeometry(0.28, 0.42, 2.4, 5),
+      new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.95 }),
+      pineTrunkMatrices
+    );
+
+    // Mediterranean Cypresses
+    if (cypressMatrices.length) {
+      makeInst(
+        new THREE.ConeGeometry(1.15, 7.8, 6),
+        new THREE.MeshStandardMaterial({ color: 0x2d432a, roughness: 0.9 }),
+        cypressMatrices
+      );
+    }
+
+    // Alpine rocks
+    makeInst(
+      new THREE.DodecahedronGeometry(1.0, 0),
+      new THREE.MeshStandardMaterial({ color: 0x5c5b5d, roughness: 0.94, flatShading: true }),
+      rockMatrices
+    );
+
+    // Curve chevrons
+    if (chevronMatrices.length) {
+      makeInst(
+        new THREE.BoxGeometry(0.95, 0.95, 0.08),
+        new THREE.MeshBasicMaterial({ map: createChevronTexture() }),
+        chevronMatrices
+      );
+    }
+
+    // Streetlamp poles
+    if (lampMatrices.length) {
+      makeInst(
+        new THREE.CylinderGeometry(0.08, 0.13, 6.4, 5),
+        new THREE.MeshStandardMaterial({ color: 0x252b34, roughness: 0.55, metalness: 0.6 }),
+        lampMatrices
+      );
+
+      // Single merged Points cloud for ALL warm streetlamp halos = 1 draw call for hundreds of dusk lights!
+      const gPos = new Float32Array(lampGlowPositions.length * 3);
+      for (let i = 0; i < lampGlowPositions.length; i++) {
+        gPos[i * 3] = lampGlowPositions[i].x;
+        gPos[i * 3 + 1] = lampGlowPositions[i].y;
+        gPos[i * 3 + 2] = lampGlowPositions[i].z;
+      }
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
+      this.lampGlowMat = new THREE.PointsMaterial({
+        map: glowTex,
+        size: 7.5,
+        sizeAttenuation: true,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      this.lampPoints = new THREE.Points(pGeo, this.lampGlowMat);
+      this.lampPoints.frustumCulled = false;
+      this.scene.add(this.lampPoints);
+    }
+  }
+
+  _initSkidPool() {
+    this.skidMax = 160;
+    this.skidCursor = 0;
+    const geo = new THREE.PlaneGeometry(0.28, 1.35);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x0b0d10,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3
+    });
+    this.skidMesh = new THREE.InstancedMesh(geo, mat, this.skidMax);
+    this.skidMesh.frustumCulled = false;
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < this.skidMax; i++) this.skidMesh.setMatrixAt(i, zero);
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.skidMesh);
+    this._skidDummy = new THREE.Object3D();
+  }
+
+  addSkid(x, y, z, yaw, bank) {
+    const d = this._skidDummy;
+    d.position.set(x, y + 0.035, z);
+    d.rotation.set(0, yaw, bank);
+    d.scale.set(1, 1, 1);
+    d.updateMatrix();
+    this.skidMesh.setMatrixAt(this.skidCursor, d.matrix);
+    this.skidCursor = (this.skidCursor + 1) % this.skidMax;
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  _initParticlePool() {
+    this.pMax = 80;
+    this.pData = [];
+    this.pPos = new Float32Array(this.pMax * 3);
+    for (let i = 0; i < this.pMax; i++) {
+      this.pData.push({ life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0 });
+      this.pPos[i * 3 + 1] = -9999;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3));
+    const tex = createGlowTexture('rgba(235,235,240,0.85)', 'rgba(180,185,195,0.28)');
+    const mat = new THREE.PointsMaterial({
+      map: tex,
+      size: 1.5,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false
+    });
+    this.particles = new THREE.Points(geo, mat);
+    this.particles.frustumCulled = false;
+    this.scene.add(this.particles);
+    this.pCursor = 0;
+  }
+
+  emitSmoke(x, y, z, vx, vy, vz, life = 0.65) {
+    const i = this.pCursor;
+    this.pCursor = (this.pCursor + 1) % this.pMax;
+    const p = this.pData[i];
+    p.life = life;
+    p.maxLife = life;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    this.pPos[i * 3] = x;
+    this.pPos[i * 3 + 1] = y;
+    this.pPos[i * 3 + 2] = z;
+  }
+
+  applySky(skyKey) {
+    const preset = SKY_PRESETS[skyKey] || SKY_PRESETS.dusk;
+    this.skyUniforms.uTop.value.set(preset.top);
+    this.skyUniforms.uMid.value.set(preset.mid);
+    this.skyUniforms.uHorizon.value.set(preset.horizon);
+    this.skyUniforms.uGround.value.set(preset.ground);
+    this.skyUniforms.uSunColor.value.set(preset.sunColor);
+    this.skyUniforms.uSunDir.value.set(...preset.sunDir).normalize();
+    this.skyUniforms.uStarStrength.value = preset.starStrength;
+
+    this.fog.color.set(preset.fogColor);
+    this.fog.density = preset.fogDensity;
+
+    this.sun.color.set(preset.sunColor);
+    this.sun.intensity = preset.sunIntensity * 1.18;
+    this.hemi.color.set(preset.hemiSky);
+    this.hemi.groundColor.set(preset.hemiGround);
+    this.hemi.intensity = preset.hemiIntensity * 1.38;
+
+    if (this.lampGlowMat) {
+      this.lampGlowMat.opacity = Math.min(1, preset.lampGlow * 0.92);
+    }
+    this.skyPreset = preset;
+  }
+
+  applyQuality(qualityKey) {
+    this.qualityPreset = QUALITY_PRESETS[qualityKey] || QUALITY_PRESETS.balanced;
+    this.sun.castShadow = this.qualityPreset.shadows;
+    this.renderer.shadowMap.enabled = this.qualityPreset.shadows;
+  }
+
+  update(dt, time, camera, playerPos, playerS) {
+    this.skyUniforms.uTime.value = time;
+    this.sky.position.copy(camera.position);
+    this.mountainGroup.position.set(camera.position.x, playerPos.y - 40, camera.position.z);
+
+    // Follow player with directional key light
+    const sd = this.skyUniforms.uSunDir.value;
+    this.sun.position.set(playerPos.x + sd.x * 90, playerPos.y + sd.y * 90 + 25, playerPos.z + sd.z * 90);
+    this.sun.target.position.copy(playerPos);
+
+    // Lighthouse sweep
+    if (this.lighthouseBeam) {
+      this.lighthouseBeam.rotation.y += dt * 0.68;
+    }
+
+    // Stream/cull road chunks around player distance
+    const ahead = this.qualityPreset.viewAhead;
+    const behind = this.qualityPreset.viewBehind;
+    for (let i = 0; i < this.chunks.length; i++) {
+      const ch = this.chunks[i];
+      ch.group.visible = ch.sEnd >= playerS - behind - 60 && ch.sStart <= playerS + ahead + 120;
+    }
+
+    // Update smoke particle pool
+    let dirty = false;
+    for (let i = 0; i < this.pMax; i++) {
+      const p = this.pData[i];
+      if (p.life > 0) {
+        p.life -= dt;
+        if (p.life <= 0) {
+          this.pPos[i * 3 + 1] = -9999;
+        } else {
+          this.pPos[i * 3] += p.vx * dt;
+          this.pPos[i * 3 + 1] += p.vy * dt;
+          this.pPos[i * 3 + 2] += p.vz * dt;
+        }
+        dirty = true;
+      }
+    }
+    if (dirty) this.particles.geometry.attributes.position.needsUpdate = true;
+  }
+}

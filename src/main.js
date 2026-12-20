@@ -1,0 +1,613 @@
+import * as THREE from 'three';
+import {
+  BIKES,
+  RIVAL_LIVERIES,
+  QUALITY_PRESETS,
+  loadSettings,
+  saveSettings,
+  loadBestRecord,
+  saveBestRecord
+} from './config.js';
+import { Route } from './world/route.js';
+import { WorldScene } from './world/scene.js';
+import { createBikeRig } from './game/bikeMesh.js';
+import { BikePhysics, RivalAI } from './game/physics.js';
+import { MotoAudio } from './audio/synth.js';
+import { HUD } from './ui/hud.js';
+
+const CAM_NAMES = ['Chase', 'Onboard', 'Wide'];
+
+const settings = loadSettings();
+const canvas = document.getElementById('world');
+
+const initialQ = QUALITY_PRESETS[settings.quality] || QUALITY_PRESETS.balanced;
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: initialQ.antialias,
+  powerPreference: 'high-performance'
+});
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+let currentDpr = Math.min(window.devicePixelRatio || 1, initialQ.maxDpr);
+renderer.setPixelRatio(currentDpr);
+renderer.setSize(window.innerWidth, window.innerHeight, false);
+
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.15, 1300);
+
+const route = new Route();
+const world = new WorldScene(renderer, route, settings);
+const audio = new MotoAudio();
+audio.setEnabled(settings.sound);
+audio.setMusicEnabled(settings.music);
+
+// Player bike state
+let playerSpec = BIKES[settings.bikeId] || BIKES[0];
+audio.setBikeSpec(playerSpec);
+const bike = new BikePhysics(route, playerSpec);
+let playerRig = createBikeRig(playerSpec, { lite: false });
+world.scene.add(playerRig.root);
+
+// 5 Lightweight AI Rivals (for Road Race mode)
+const rivals = [];
+const rivalRigs = [];
+for (let i = 0; i < RIVAL_LIVERIES.length; i++) {
+  const rSpec = {
+    ...RIVAL_LIVERIES[i],
+    suitPrimary: 0x1a1e24,
+    suitAccent: RIVAL_LIVERIES[i].color,
+    helmetColor: RIVAL_LIVERIES[i].accent,
+    wheelRim: RIVAL_LIVERIES[i].color,
+    forkColor: 0xd9a14a,
+    frameColor: 0x20262e
+  };
+  const ai = new RivalAI(route, rSpec, i, RIVAL_LIVERIES.length);
+  const rig = createBikeRig(rSpec, { lite: true });
+  world.scene.add(rig.root);
+  rivals.push(ai);
+  rivalRigs.push(rig);
+}
+
+// Translucent Ghost bike (for Time Trial mode)
+const ghostRig = createBikeRig(playerSpec, { ghost: true, lite: true });
+ghostRig.root.visible = false;
+world.scene.add(ghostRig.root);
+
+// Game state
+let state = 'title'; // 'title' | 'countdown' | 'playing' | 'paused' | 'finished'
+let camIndex = 0;
+let countdownTimer = 0;
+let raceTime = 0;
+let topSpeedKmh = 0;
+let lastGear = 1;
+let skidAccum = 0;
+let smokeAccum = 0;
+
+// Ghost recording/playback
+let bestRecord = loadBestRecord(settings.bikeId);
+let ghostSamples = [];
+let ghostRecordAccum = 0;
+
+// Camera smoothing vectors
+const camPos = new THREE.Vector3();
+const camLook = new THREE.Vector3();
+const tmpVec = new THREE.Vector3();
+const tmpLook = new THREE.Vector3();
+let camInit = false;
+
+// Input state (keyboard + touch)
+const keys = new Set();
+const touchHeld = new Set();
+let steerSmooth = 0;
+
+function rebuildPlayerBike(bikeId) {
+  settings.bikeId = bikeId;
+  saveSettings(settings);
+  playerSpec = BIKES[bikeId] || BIKES[0];
+  bike.setSpec(playerSpec);
+  audio.setBikeSpec(playerSpec);
+  bestRecord = loadBestRecord(bikeId);
+
+  world.scene.remove(playerRig.root);
+  playerRig = createBikeRig(playerSpec, { lite: false });
+  world.scene.add(playerRig.root);
+  syncEntitiesToScene();
+}
+
+function setRivalsVisible(visible) {
+  for (const r of rivalRigs) r.root.visible = visible;
+}
+
+function startRun() {
+  audio.unlock();
+  bike.reset(26, 0);
+  lastGear = bike.gear;
+  topSpeedKmh = 0;
+  raceTime = 0;
+  ghostSamples = [];
+  ghostRecordAccum = 0;
+  camInit = false;
+
+  for (const r of rivals) r.reset();
+  setRivalsVisible(settings.mode === 'race');
+  ghostRig.root.visible = settings.mode === 'time' && Boolean(bestRecord?.ghost?.length);
+
+  hud.hideOverlay();
+  hud.showHUD(true);
+  hud.toggleMap(false);
+  hud.syncSettings(settings, CAM_NAMES[camIndex]);
+  hud.lastStage = -1;
+
+  if (settings.mode === 'free') {
+    state = 'playing';
+    hud.setSignal('');
+  } else {
+    state = 'countdown';
+    countdownTimer = 2.8;
+  }
+}
+
+function goHome() {
+  state = 'title';
+  bike.reset(26, 0);
+  setRivalsVisible(false);
+  ghostRig.root.visible = false;
+  hud.showHUD(false);
+  hud.setSignal('');
+  hud.showTitle(settings);
+  audio.update({ active: false, rpm: 1450, throttle: 0, speedMs: 0, slip: 0, boostActive: 0, shiftCut: false, scrape: 0 });
+}
+
+function cycleCamera() {
+  camIndex = (camIndex + 1) % CAM_NAMES.length;
+  hud.syncSettings(settings, CAM_NAMES[camIndex]);
+  // Hide rider helmet/torso inside onboard cam so view through windscreen is crystal clear!
+  playerRig.riderPivot.visible = camIndex !== 1;
+}
+
+function togglePause() {
+  if (state === 'playing' || state === 'countdown') {
+    state = 'paused';
+    hud.showPause(settings);
+    audio.update({ active: false, rpm: 1450, throttle: 0, speedMs: 0, slip: 0, boostActive: 0, shiftCut: false, scrape: 0 });
+  } else if (state === 'paused') {
+    state = countdownTimer > 0 && settings.mode !== 'free' ? 'countdown' : 'playing';
+    hud.hideOverlay();
+  }
+}
+
+const hud = new HUD(route, {
+  onSelectMode: (m) => {
+    settings.mode = m;
+    saveSettings(settings);
+  },
+  onSelectBike: (id) => {
+    rebuildPlayerBike(id);
+  },
+  onPlay: () => startRun(),
+  onResume: () => togglePause(),
+  onRestart: () => startRun(),
+  onHome: () => goHome(),
+  onAction: (act) => {
+    audio.unlock();
+    if (act === 'camera') cycleCamera();
+    else if (act === 'pause') togglePause();
+    else if (act === 'sound') {
+      settings.sound = !settings.sound;
+      audio.setEnabled(settings.sound);
+      saveSettings(settings);
+      hud.syncSettings(settings, CAM_NAMES[camIndex]);
+    } else if (act === 'music') {
+      settings.music = !settings.music;
+      audio.setMusicEnabled(settings.music);
+      saveSettings(settings);
+      hud.syncSettings(settings, CAM_NAMES[camIndex]);
+    } else if (act === 'boost') {
+      touchHeld.add('boost');
+      setTimeout(() => touchHeld.delete('boost'), 450);
+    } else if (act === 'upshift') {
+      bike.shiftUp();
+      audio.playPop(0.8);
+    } else if (act === 'downshift') {
+      bike.shiftDown();
+      audio.playPop(0.6);
+    }
+  },
+  onSettingChange: (key, val) => {
+    settings[key] = val;
+    saveSettings(settings);
+    if (key === 'sky') world.applySky(val);
+    if (key === 'quality') {
+      world.applyQuality(val);
+      const q = QUALITY_PRESETS[val] || QUALITY_PRESETS.balanced;
+      currentDpr = Math.min(window.devicePixelRatio || 1, q.maxDpr);
+      renderer.setPixelRatio(currentDpr);
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    }
+    hud.syncSettings(settings, CAM_NAMES[camIndex]);
+  }
+});
+
+// Keyboard handling
+window.addEventListener('keydown', (e) => {
+  const code = e.code;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
+    e.preventDefault();
+  }
+  keys.add(code);
+
+  if (code === 'Escape') {
+    if (state === 'playing' || state === 'countdown' || state === 'paused') togglePause();
+  } else if (code === 'KeyC' && (state === 'playing' || state === 'countdown')) {
+    cycleCamera();
+  } else if (code === 'KeyM') {
+    if (e.shiftKey) {
+      settings.sound = !settings.sound;
+      audio.setEnabled(settings.sound);
+      saveSettings(settings);
+      hud.syncSettings(settings, CAM_NAMES[camIndex]);
+    } else if (state === 'playing' || state === 'countdown') {
+      hud.toggleMap();
+    }
+  } else if (code === 'KeyR' && state === 'playing') {
+    bike.recover();
+  } else if (code === 'KeyE' && state === 'playing' && settings.transmission === 'manual') {
+    bike.shiftUp();
+    audio.playPop(0.8);
+  } else if (code === 'KeyQ' && state === 'playing' && settings.transmission === 'manual') {
+    bike.shiftDown();
+    audio.playPop(0.6);
+  }
+});
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+
+// Touch hold controls
+document.querySelectorAll('[data-hold]').forEach((btn) => {
+  const name = btn.getAttribute('data-hold');
+  const start = (e) => {
+    e.preventDefault();
+    audio.unlock();
+    touchHeld.add(name);
+    btn.classList.add('held');
+  };
+  const end = (e) => {
+    e.preventDefault();
+    touchHeld.delete(name);
+    btn.classList.remove('held');
+  };
+  btn.addEventListener('pointerdown', start);
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointercancel', end);
+  btn.addEventListener('pointerleave', end);
+});
+
+// Resize handler
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+});
+
+function readInput(dt) {
+  const throttle = keys.has('KeyW') || keys.has('ArrowUp') || touchHeld.has('throttle') ? 1 : 0;
+  const brake = keys.has('KeyS') || keys.has('ArrowDown') || touchHeld.has('brake') ? 1 : 0;
+  const left = keys.has('KeyA') || keys.has('ArrowLeft') || touchHeld.has('left');
+  const right = keys.has('KeyD') || keys.has('ArrowRight') || touchHeld.has('right');
+  const targetSteer = (right ? 1 : 0) - (left ? 1 : 0);
+  // Crisp steering filter so keyboard feels smooth & bike-like
+  steerSmooth += (targetSteer * settings.steerSensitivity - steerSmooth) * Math.min(1, dt * 11);
+
+  return {
+    throttle,
+    brake,
+    steer: steerSmooth,
+    handbrake: keys.has('Space') || touchHeld.has('handbrake'),
+    boost: keys.has('ShiftLeft') || keys.has('ShiftRight') || touchHeld.has('boost')
+  };
+}
+
+function getRank() {
+  let pos = 1;
+  for (const r of rivals) {
+    if (r.s > bike.s) pos++;
+  }
+  return pos;
+}
+
+function syncEntitiesToScene() {
+  playerRig.root.position.set(bike.worldX, bike.worldY, bike.worldZ);
+  playerRig.root.rotation.y = bike.worldYaw;
+  playerRig.updatePose({
+    wheelSpin: bike.wheelSpin,
+    lean: bike.lean,
+    steer: bike.steerVis,
+    pitch: bike.pitch,
+    brake: bike.brakeInput,
+    speedNorm: Math.min(1, Math.abs(bike.speed) / 80),
+    boost: bike.boostActive,
+    pop: bike.popTimer > 0 ? bike.popTimer / 0.22 : 0
+  });
+
+  for (let i = 0; i < rivals.length; i++) {
+    const r = rivals[i];
+    const rig = rivalRigs[i];
+    rig.root.position.set(r.worldX, r.worldY, r.worldZ);
+    rig.root.rotation.y = r.worldYaw;
+    rig.updatePose({
+      wheelSpin: r.wheelSpin,
+      lean: r.lean,
+      steer: 0,
+      pitch: r.pitch,
+      brake: r.brake,
+      speedNorm: Math.min(1, r.speed / 80),
+      boost: 0,
+      pop: 0
+    });
+  }
+}
+
+function updateGhost() {
+  if (!ghostRig.root.visible || !bestRecord?.ghost?.length) return;
+  const arr = bestRecord.ghost;
+  // Samples saved every 0.2s -> [s, d, lean]
+  const fi = raceTime / 0.2;
+  const i0 = Math.min(arr.length - 1, Math.floor(fi));
+  const i1 = Math.min(arr.length - 1, i0 + 1);
+  const t = fi - i0;
+  const s = arr[i0][0] + (arr[i1][0] - arr[i0][0]) * t;
+  const d = arr[i0][1] + (arr[i1][1] - arr[i0][1]) * t;
+  const lean = arr[i0][2] + (arr[i1][2] - arr[i0][2]) * t;
+  const rs = route.sample(s);
+  ghostRig.root.position.set(rs.x + rs.rx * d, rs.y + d * Math.sin(rs.bank), rs.z + rs.rz * d);
+  ghostRig.root.rotation.y = rs.heading;
+  ghostRig.updatePose({ wheelSpin: s / 0.315, lean, speedNorm: 0.7 });
+}
+
+function updateCamera(dt, time) {
+  if (state === 'title') {
+    // Cinematic front-3/4 dusk orbit so you admire the winglets, headlights, forks & rider!
+    const a = time * 0.20 + 2.38;
+    const dist = 3.85;
+    const cx = bike.worldX + Math.sin(a) * dist;
+    const cz = bike.worldZ + Math.cos(a) * dist;
+    const cy = bike.worldY + 1.38 + Math.sin(time * 0.35) * 0.14;
+    camera.position.set(cx, cy, cz);
+    camera.lookAt(bike.worldX, bike.worldY + 0.68, bike.worldZ - 0.12);
+    camera.fov = 46;
+    camera.rotation.z = 0;
+    camera.updateProjectionMatrix();
+    playerRig.riderPivot.visible = true;
+    return;
+  }
+
+  const fwdX = -Math.sin(bike.worldYaw);
+  const fwdZ = -Math.cos(bike.worldYaw);
+  const rightX = Math.cos(bike.worldYaw);
+  const rightZ = -Math.sin(bike.worldYaw);
+  const spdNorm = Math.min(1, Math.abs(bike.speed) / 86);
+
+  if (camIndex === 1) {
+    // Iconic MotoGP Onboard / Tank Cam (shows TFT dash, windscreen & leaning horizon!)
+    const lx = Math.sin(bike.lean) * 0.34;
+    const ly = 1.24 + Math.sin(bike.pitch) * 0.22;
+    tmpVec.set(
+      bike.worldX + rightX * lx - fwdX * 0.02,
+      bike.worldY + ly,
+      bike.worldZ + rightZ * lx - fwdZ * 0.02
+    );
+    tmpLook.set(
+      bike.worldX + fwdX * 26 + rightX * (lx * 1.4),
+      bike.worldY + 0.92 + bike.pitch * 4.2,
+      bike.worldZ + fwdZ * 26 + rightZ * (lx * 1.4)
+    );
+    camera.position.copy(tmpVec);
+    camera.lookAt(tmpLook);
+    camera.rotateZ(-bike.lean * 0.62); // thrilling horizon lean!
+    camera.fov += (66 + spdNorm * 14 + bike.boostActive * 7 - camera.fov) * Math.min(1, dt * 8);
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  const isWide = camIndex === 2;
+  const distBack = (isWide ? 6.6 : 4.55) + spdNorm * 0.85 + bike.boostActive * 0.6;
+  const height = isWide ? 2.6 : 1.72;
+  const sideBias = bike.lean * (isWide ? 0.8 : 0.55);
+
+  tmpVec.set(
+    bike.worldX - fwdX * distBack + rightX * sideBias,
+    bike.worldY + height - bike.roadSample.ty * 1.4,
+    bike.worldZ - fwdZ * distBack + rightZ * sideBias
+  );
+  tmpLook.set(
+    bike.worldX + fwdX * 14,
+    bike.worldY + 0.92,
+    bike.worldZ + fwdZ * 14
+  );
+
+  if (!camInit) {
+    camPos.copy(tmpVec);
+    camLook.copy(tmpLook);
+    camInit = true;
+  } else {
+    const smooth = 1 - Math.exp(-dt * 12);
+    camPos.lerp(tmpVec, smooth);
+    camLook.lerp(tmpLook, smooth);
+  }
+
+  camera.position.copy(camPos);
+  camera.lookAt(camLook);
+  // Subtle MotoGP horizon tilt in chase cam!
+  camera.rotateZ(-bike.lean * (isWide ? 0.14 : 0.24));
+  const targetFov = (isWide ? 60 : 62) + spdNorm * 13 + bike.boostActive * 8;
+  camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 7);
+  camera.updateProjectionMatrix();
+}
+
+// ==================== MAIN LOOP (Fixed Substep + FPS Cap + Adaptive DPR) ====================
+let lastTime = performance.now();
+let accumulator = 0;
+let elapsed = 0;
+let lastRenderTime = 0;
+let fpsAccum = 0;
+let fpsFrames = 0;
+let currentFps = 60;
+const FIXED_DT = 1 / 120;
+
+// Boot straight into live dusk title scene!
+setRivalsVisible(false);
+syncEntitiesToScene();
+hud.showTitle(settings);
+
+function loop(now) {
+  requestAnimationFrame(loop);
+
+  // Optional FPS limit (saves battery & thermals on phones/low-end laptops!)
+  if (settings.fpsLimit > 0) {
+    const minInterval = 1000 / settings.fpsLimit;
+    if (now - lastRenderTime < minInterval - 1) return;
+  }
+  lastRenderTime = now;
+
+  const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  elapsed += rawDt;
+
+  // FPS measurement + gentle adaptive pixel-ratio scaling
+  fpsAccum += rawDt;
+  fpsFrames++;
+  if (fpsAccum >= 0.75) {
+    currentFps = fpsFrames / fpsAccum;
+    fpsAccum = 0;
+    fpsFrames = 0;
+    const q = QUALITY_PRESETS[settings.quality] || QUALITY_PRESETS.balanced;
+    if (currentFps < 38 && currentDpr > 0.78) {
+      currentDpr = Math.max(0.75, currentDpr - 0.1);
+      renderer.setPixelRatio(currentDpr);
+    } else if (currentFps > 57 && currentDpr < Math.min(window.devicePixelRatio || 1, q.maxDpr)) {
+      currentDpr = Math.min(window.devicePixelRatio || 1, q.maxDpr, currentDpr + 0.05);
+      renderer.setPixelRatio(currentDpr);
+    }
+  }
+
+  if (state === 'countdown') {
+    countdownTimer -= rawDt;
+    if (countdownTimer > 2) hud.setSignal('3');
+    else if (countdownTimer > 1) hud.setSignal('2');
+    else if (countdownTimer > 0) hud.setSignal('1');
+    else {
+      hud.setSignal('GO!');
+      state = 'playing';
+      setTimeout(() => { if (state === 'playing') hud.setSignal(''); }, 700);
+    }
+    // Allow revving on the grid!
+    const inp = readInput(rawDt);
+    bike.rpm += ((inp.throttle ? playerSpec.redlineRpm * 0.72 : 1650) - bike.rpm) * Math.min(1, rawDt * 12);
+    audio.update({
+      active: true,
+      rpm: bike.rpm,
+      throttle: inp.throttle,
+      speedMs: 0,
+      slip: 0,
+      boostActive: 0,
+      shiftCut: false,
+      scrape: 0
+    });
+  } else if (state === 'playing') {
+    const inp = readInput(rawDt);
+    accumulator += rawDt;
+    while (accumulator >= FIXED_DT) {
+      bike.step(FIXED_DT, inp, settings.transmission);
+      if (bike.gear !== lastGear) {
+        if (bike.gear > lastGear) audio.playPop(0.85);
+        else audio.playPop(0.55);
+        lastGear = bike.gear;
+      }
+      accumulator -= FIXED_DT;
+    }
+
+    if (settings.mode === 'race') {
+      for (const r of rivals) r.update(rawDt, bike.s, true);
+    }
+    if (settings.mode === 'race' || settings.mode === 'time') {
+      raceTime += rawDt;
+    }
+    if (settings.mode === 'time') {
+      ghostRecordAccum += rawDt;
+      if (ghostRecordAccum >= 0.2) {
+        ghostRecordAccum = 0;
+        ghostSamples.push([Number(bike.s.toFixed(1)), Number(bike.d.toFixed(2)), Number(bike.lean.toFixed(2))]);
+      }
+      updateGhost();
+    }
+
+    topSpeedKmh = Math.max(topSpeedKmh, bike.getSpeedKmh());
+
+    // Skid marks & subtle tire smoke on drifts / hard lean
+    if (bike.slip > 0.25 && Math.abs(bike.speed) > 10) {
+      skidAccum += rawDt;
+      if (skidAccum >= 0.032) {
+        skidAccum = 0;
+        world.addSkid(bike.worldX, bike.worldY, bike.worldZ, bike.worldYaw, bike.roadSample.bank);
+      }
+      smokeAccum += rawDt;
+      if (smokeAccum >= 0.055) {
+        smokeAccum = 0;
+        const bx = bike.worldX + Math.sin(bike.worldYaw) * 0.72;
+        const bz = bike.worldZ + Math.cos(bike.worldYaw) * 0.72;
+        world.emitSmoke(bx, bike.worldY + 0.14, bz, (Math.random() - 0.5) * 1.4, 0.8 + Math.random() * 0.7, (Math.random() - 0.5) * 1.4, 0.55);
+      }
+    }
+
+    audio.update({
+      active: true,
+      rpm: bike.rpm,
+      throttle: bike.throttleInput,
+      speedMs: Math.abs(bike.speed),
+      slip: bike.slip,
+      boostActive: bike.boostActive,
+      shiftCut: bike.shiftTimer > 0,
+      scrape: bike.scrapeIntensity
+    });
+
+    if (bike.finished) {
+      state = 'finished';
+      let isNewBest = false;
+      if ((settings.mode === 'race' || settings.mode === 'time') && (!bestRecord || raceTime < bestRecord.time)) {
+        isNewBest = true;
+        bestRecord = { time: raceTime, ghost: ghostSamples };
+        saveBestRecord(settings.bikeId, raceTime, ghostSamples);
+      }
+      hud.setSignal('');
+      hud.showFinish({
+        mode: settings.mode,
+        time: raceTime,
+        rank: getRank(),
+        isNewBest,
+        topSpeedKmh,
+        units: settings.units
+      });
+    }
+  }
+
+  syncEntitiesToScene();
+  updateCamera(rawDt, elapsed);
+  world.update(rawDt, elapsed, camera, playerRig.root.position, bike.s);
+
+  if (state === 'playing' || state === 'countdown') {
+    hud.update({
+      bike,
+      rivals,
+      settings,
+      mode: settings.mode,
+      raceTime,
+      bestTime: bestRecord?.time || null,
+      rank: getRank(),
+      fps: currentFps
+    });
+  }
+
+  renderer.render(world.scene, camera);
+}
+
+requestAnimationFrame(loop);

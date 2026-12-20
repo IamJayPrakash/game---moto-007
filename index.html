@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="theme-color" content="#101828" />
+  <title>MOTO — Passo Sera</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='10' fill='%23101828'/%3E%3Cpath transform='translate(7 11) skewX(-16)' d='M0 26V0h8.5l6.5 14L21.5 0H30v26h-6.5V10.5L17.5 23h-5L6.5 10.5V26Z' fill='%23f4a34c'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <canvas id="world" aria-label="Moto Passo Sera 3D superbike game"></canvas>
+
+  <!-- In-game HUD (pure HTML/CSS/SVG over WebGL canvas) -->
+  <main id="hud" hidden>
+    <!-- Top-left objective & race standing -->
+    <div class="objective">
+      <aside id="standing" hidden>
+        <span>POS</span>
+        <div><strong id="rank">1</strong><small id="field">/ 6</small></div>
+      </aside>
+      <div class="routeUnit">
+        <div class="objectiveTitle">
+          <span id="place">Lago di Sera</span>
+          <span class="trackRule"><i id="progress"></i></span>
+        </div>
+        <div class="nextLeg">
+          <svg viewBox="0 0 24 24" fill="none" class="waypoint" aria-hidden="true">
+            <path d="M12 2 22 12 12 22 2 12Z" stroke="currentColor" stroke-width="2.2" />
+            <path d="M12 8.5 15.5 12 12 15.5 8.5 12Z" fill="currentColor" />
+          </svg>
+          <span id="nextStage">Bosco Verde</span>
+          <span id="remain">12.0 km</span>
+        </div>
+        <div id="stageBanner" role="status"></div>
+      </div>
+    </div>
+
+    <!-- Top-right chrono & quick pills -->
+    <div class="corner">
+      <aside id="timer" hidden>
+        <span id="discipline">Road Race</span>
+        <strong id="chrono">00:00.000</strong>
+        <small id="bestNote"></small>
+      </aside>
+      <div class="quick">
+        <button data-do="camera" title="Camera · C" aria-label="Change camera">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/><circle cx="12" cy="12" r="3"/></svg>
+          <span id="camTag">Chase</span>
+        </button>
+        <button data-do="music" id="musicBtn" title="Toggle music" aria-label="Toggle music" aria-pressed="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </button>
+        <button data-do="sound" id="soundBtn" title="Toggle sound · Shift+M" aria-label="Toggle audio" aria-pressed="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/></svg>
+        </button>
+        <i></i>
+        <button data-do="pause" title="Pause · Esc" aria-label="Pause">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/></svg>
+        </button>
+      </div>
+      <div id="fpsBadge">60 FPS</div>
+    </div>
+
+    <!-- Bottom-left minimap navigator -->
+    <div class="navigator">
+      <canvas id="map" width="240" height="240" aria-label="Route minimap"></canvas>
+      <button class="mapKey" data-do="map" title="Expand route map · M" aria-label="Toggle route map"></button>
+      <div class="leanPill" aria-label="Lean angle">
+        <svg viewBox="0 0 68 38" class="leanSvg" aria-hidden="true">
+          <path d="M8 32 A26 26 0 0 1 60 32" stroke="rgba(255,255,255,0.22)" stroke-width="3" fill="none" />
+          <path d="M10 24 A26 26 0 0 1 18 13" stroke="rgba(255,88,72,0.55)" stroke-width="3" fill="none" />
+          <path d="M50 13 A26 26 0 0 1 58 24" stroke="rgba(255,88,72,0.55)" stroke-width="3" fill="none" />
+          <line id="leanNeedle" x1="34" y1="32" x2="34" y2="8" stroke="#f4a34c" stroke-width="2.6" stroke-linecap="round" />
+          <circle cx="34" cy="32" r="2.8" fill="#f4f4ed" />
+        </svg>
+        <span id="leanText">0°</span>
+      </div>
+    </div>
+
+    <!-- Expanded full route map overlay -->
+    <section id="routeOverview" aria-label="Full route map" hidden>
+      <div class="mapHeader">
+        <span>PASSO SERA · 12 KM</span>
+        <button data-do="map" aria-label="Close map">×</button>
+      </div>
+      <canvas id="fullRoute" width="320" height="320"></canvas>
+      <div class="mapLegend">
+        <span><i class="dotYou"></i>You</span>
+        <span><i class="dotRival"></i>Rivals</span>
+        <span><i class="dotFinish"></i>Punta Stella</span>
+      </div>
+    </section>
+
+    <!-- Bottom-right MotoGP instrument cluster -->
+    <div class="instruments">
+      <svg class="rpm" viewBox="0 0 264 264" fill="none" aria-hidden="true">
+        <path d="M33.3 203.7 A122 122 0 1 1 230.7 203.7" stroke="rgba(12,18,28,0.55)" stroke-width="5.5" />
+        <path d="M33.3 203.7 A122 122 0 1 1 230.7 203.7" stroke="rgba(255,255,255,0.28)" stroke-width="1.3" />
+        <path d="M244 102 A122 122 0 0 1 230.7 203.7" stroke="#ff4e3b" stroke-width="4.2" />
+        <path id="rpmArc" d="M33.3 203.7 A122 122 0 1 1 230.7 203.7" pathLength="100" stroke="#ffffff" stroke-width="3.6" stroke-dasharray="0 100" stroke-linecap="round" />
+        <g id="rpmTicks" stroke="rgba(255,255,255,0.6)" stroke-width="1.4"></g>
+        <g id="rpmNums" text-anchor="middle" font-size="13.5" font-weight="600" fill="#eef1f4"></g>
+        <g id="rpmNeedle">
+          <path d="M129.8 4H134.2L133.2 26 132 34 130.8 26Z" fill="#ffb347" />
+        </g>
+      </svg>
+
+      <!-- Boost ring wrapping outside -->
+      <svg class="boostRing" viewBox="0 0 288 288" fill="none" aria-hidden="true">
+        <path d="M36 226 A134 134 0 0 0 252 226" stroke="rgba(12,24,38,0.65)" stroke-width="6" stroke-linecap="round" />
+        <path id="boostArc" d="M36 226 A134 134 0 0 0 252 226" pathLength="100" stroke="#38d0ff" stroke-width="4.2" stroke-dasharray="55 100" stroke-linecap="round" />
+      </svg>
+
+      <span id="gear">1</span>
+      <span id="speed">0</span>
+      <span id="units">km/h</span>
+      <div class="assists">
+        <span id="absTag" class="on">ABS</span>
+        <span id="gearModeTag">AUTO</span>
+        <span id="tcsTag" class="on">TCS</span>
+      </div>
+
+      <button id="boostBtn" data-do="boost" title="Boost · Shift" aria-label="Activate boost">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+          <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Countdown / off-road / race signal -->
+    <div id="signal" aria-live="polite" hidden></div>
+
+    <!-- Subtle hint bar on bottom-center -->
+    <div id="keyHint">
+      <span><kbd>W</kbd>/<kbd>↑</kbd> Gas</span>
+      <span><kbd>A</kbd><kbd>D</kbd> Lean</span>
+      <span><kbd>S</kbd> Brake</span>
+      <span><kbd>Space</kbd> Drift</span>
+      <span><kbd>Shift</kbd> Boost</span>
+      <span><kbd>C</kbd> Cam</span>
+      <span><kbd>R</kbd> Recover</span>
+    </div>
+
+    <!-- Responsive Mobile Touch Controls -->
+    <div id="touch" hidden>
+      <div class="touchSteer">
+        <button data-hold="left" aria-label="Lean left">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m15 6-6 6 6 6"/></svg>
+        </button>
+        <button data-hold="right" aria-label="Lean right">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+      </div>
+      <div class="touchShift" id="touchShift" hidden>
+        <button data-do="downshift" aria-label="Shift down">−</button>
+        <button data-do="upshift" aria-label="Shift up">+</button>
+      </div>
+      <div class="touchDrive">
+        <button class="miniBtn" data-hold="handbrake" aria-label="Drift">DRIFT</button>
+        <button class="pedal brake" data-hold="brake" aria-label="Brake">BRAKE</button>
+        <button class="pedal gas" data-hold="throttle" aria-label="Throttle">GAS</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Title / Garage / Pause / Finish overlay -->
+  <div id="overlay"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
