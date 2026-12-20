@@ -44,6 +44,8 @@ const world = new WorldScene(renderer, route, settings);
 const audio = new MotoAudio();
 audio.setEnabled(settings.sound);
 audio.setMusicEnabled(settings.music);
+audio.setSfxVolume(settings.sfxVolume ?? 0.78);
+audio.setMusicVolume(settings.musicVolume ?? 0.72);
 audio.onTrackChange = (name, _on, fmMode) => {
   hud.syncSettings(settings, CAM_NAMES[camIndex], name, Boolean(fmMode ?? audio.fmMode));
 };
@@ -208,6 +210,16 @@ const hud = new HUD(route, {
   onResume: () => togglePause(),
   onRestart: () => startRun(),
   onHome: () => goHome(),
+  onSelectFM: (idx) => {
+    audio.unlock();
+    const res = audio.selectFMStation(idx);
+    settings.music = true;
+    saveSettings(settings);
+    hud.renderFMStations(audio.fmStations, audio.fmIndex, audio.fmMode);
+    hud.syncSettings(settings, CAM_NAMES[camIndex], res.name, true);
+    hud.setSignal(`LIVE: ${res.name}`);
+    signalTimer = 1.6;
+  },
   onAction: (act) => {
     audio.unlock();
     if (act === 'camera') cycleCamera();
@@ -222,20 +234,32 @@ const hud = new HUD(route, {
       audio.setMusicEnabled(settings.music);
       saveSettings(settings);
       hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
+    } else if (act === 'mixer') {
+      hud.toggleMixer();
+    } else if (act === 'fmClose') {
+      hud.toggleFMPanel(false);
+    } else if (act === 'fmOff') {
+      audio.stopFM();
+      hud.toggleFMPanel(false);
+      hud.setSignal('BUILT-IN MUSIC');
+      signalTimer = 1.4;
+      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, false);
     } else if (act === 'fmToggle') {
-      audio.toggleFM().then((res) => {
-        if (res.ok) {
-          settings.music = true;
-          saveSettings(settings);
-          hud.setSignal(res.mode === 'fm' ? `LIVE: ${res.name}` : 'BUILT-IN MUSIC');
+      const opening = hud.elFmPanel?.hidden;
+      hud.toggleFMPanel(opening);
+      if (opening) {
+        if (audio.fmStations.length) {
+          hud.renderFMStations(audio.fmStations, audio.fmIndex, audio.fmMode);
         } else {
-          hud.setSignal('FM UNAVAILABLE — USING MUSIC');
+          hud.elFmList.innerHTML = '<div class="fmStatus">Tuning live Indian FM stations…</div>';
+          audio.ensureFMStations().then((list) => {
+            hud.renderFMStations(list, audio.fmIndex, audio.fmMode);
+          });
         }
-        signalTimer = 1.8;
-        hud.syncSettings(settings, CAM_NAMES[camIndex], res.name, audio.fmMode);
-      });
+      }
     } else if (act === 'nextTrack') {
       const tr = audio.nextTrack();
+      if (audio.fmMode) hud.renderFMStations(audio.fmStations, audio.fmIndex, true);
       if (!settings.music) {
         settings.music = true;
         audio.setMusicEnabled(true);
@@ -268,6 +292,8 @@ const hud = new HUD(route, {
     settings[key] = val;
     saveSettings(settings);
     if (key === 'sky') world.applySky(val);
+    if (key === 'sfxVolume') audio.setSfxVolume(val);
+    if (key === 'musicVolume') audio.setMusicVolume(val);
     if (key === 'quality') {
       world.applyQuality(val);
       const q = QUALITY_PRESETS[val] || QUALITY_PRESETS.balanced;
@@ -385,6 +411,22 @@ function handleCustomAudioFile(file) {
 document.getElementById('musicFileInput')?.addEventListener('change', (e) => {
   handleCustomAudioFile(e.target.files?.[0]);
   e.target.value = '';
+});
+document.getElementById('sfxVolSlider')?.addEventListener('input', (e) => {
+  settings.sfxVolume = Number(e.target.value) / 100;
+  audio.unlock();
+  audio.setSfxVolume(settings.sfxVolume);
+  saveSettings(settings);
+  const el = document.getElementById('sfxVolPct');
+  if (el) el.textContent = `${e.target.value}%`;
+});
+document.getElementById('musicVolSlider')?.addEventListener('input', (e) => {
+  settings.musicVolume = Number(e.target.value) / 100;
+  audio.unlock();
+  audio.setMusicVolume(settings.musicVolume);
+  saveSettings(settings);
+  const el = document.getElementById('musicVolPct');
+  if (el) el.textContent = `${e.target.value}%`;
 });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {

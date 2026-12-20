@@ -254,6 +254,28 @@ export class MotoAudio {
     this.fmIndex = 0;
     this.fmAudio = null;
     this.fmLoading = false;
+    this.sfxVolume = 0.78;
+    this.musicVolume = 0.72;
+  }
+
+  _targetMusicGain() {
+    return this.musicEnabled && !this.usingCustom && !this.fmMode ? this.musicVolume * 0.68 : 0;
+  }
+
+  setSfxVolume(v) {
+    this.sfxVolume = Math.max(0, Math.min(1, v));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(this.enabled ? this.sfxVolume : 0, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  setMusicVolume(v) {
+    this.musicVolume = Math.max(0, Math.min(1, v));
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.06);
+    }
+    if (this.customAudio) this.customAudio.volume = this.musicVolume * 0.85;
+    if (this.fmAudio) this.fmAudio.volume = this.musicVolume * 0.85;
   }
 
   getCurrentTrack() {
@@ -268,22 +290,61 @@ export class MotoAudio {
     return MUSIC_TRACKS[this.trackIndex];
   }
 
-  /** Lazy-fetch free public HTTPS Indian FM stations via open-source Radio Browser API (0 kB until clicked!) */
-  async toggleFM() {
-    if (this.fmMode) {
-      this.fmMode = false;
-      this.fmLoading = false;
-      if (this.fmAudio) {
-        this.fmAudio.pause();
-        this.fmAudio.src = '';
+  /** Fetch curated live Indian FM stations (98.3 Mirchi, Red FM, Vividh Bharati, FM Gold, Punjabi, etc.) */
+  async ensureFMStations() {
+    if (this.fmStations.length) return this.fmStations;
+    this.fmLoading = true;
+    try {
+      const urls = [
+        'https://de1.api.radio-browser.info/json/stations/search?countrycode=IN&name=mirchi&hidebroken=true&order=clickcount&reverse=true&limit=8',
+        'https://de1.api.radio-browser.info/json/stations/search?countrycode=IN&name=vividh&hidebroken=true&order=clickcount&reverse=true&limit=4',
+        'https://de1.api.radio-browser.info/json/stations/search?countrycode=IN&name=fm%20gold&hidebroken=true&order=clickcount&reverse=true&limit=4',
+        'https://de1.api.radio-browser.info/json/stations/search?countrycode=IN&order=clickcount&reverse=true&limit=28&hidebroken=true'
+      ];
+      const results = await Promise.all(
+        urls.map((u) => fetch(u, { signal: AbortSignal.timeout(7000) }).then((r) => r.json()).catch(() => []))
+      );
+      const seen = new Set();
+      const guessFreq = (n) => {
+        const s = n.toLowerCase();
+        if (s.includes('mirchi')) return '98.3 FM';
+        if (s.includes('red fm') || s.includes('redfm')) return '93.5 FM';
+        if (s.includes('big fm') || s.includes('bigfm')) return '92.7 FM';
+        if (s.includes('fever')) return '104 FM';
+        if (s.includes('radio city')) return '91.1 FM';
+        if (s.includes('radio one')) return '94.3 FM';
+        if (s.includes('fm gold')) return '100.1 FM';
+        if (s.includes('fm rainbow')) return '102.6 FM';
+        if (s.includes('vividh')) return 'AIR';
+        if (s.includes('punjabi')) return 'PUN';
+        return 'LIVE';
+      };
+      const out = [];
+      for (const batch of results) {
+        if (!Array.isArray(batch)) continue;
+        for (const s of batch) {
+          const u = s?.url_resolved;
+          if (typeof u !== 'string' || !u.startsWith('https://')) continue;
+          if (!(/mp3|aac/i.test(s.codec || '') || /\.(mp3|aac)/i.test(u))) continue;
+          const cleanName = String(s.name || 'India FM').replace(/\s+/g, ' ').trim().slice(0, 24);
+          const key = cleanName.toLowerCase();
+          if (seen.has(key) || seen.has(u)) continue;
+          seen.add(key); seen.add(u);
+          out.push({ name: cleanName, freq: guessFreq(cleanName), url: u });
+          if (out.length >= 16) break;
+        }
+        if (out.length >= 16) break;
       }
-      if (this.musicGain && this.ctx && this.musicEnabled && !this.usingCustom) {
-        this.musicGain.gain.setTargetAtTime(0.44, this.ctx.currentTime, 0.12);
-      }
-      this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, false);
-      return { ok: true, mode: 'music', name: this.getCurrentTrack().name };
+      this.fmStations = out;
+    } catch {
+      this.fmStations = [];
     }
+    this.fmLoading = false;
+    return this.fmStations;
+  }
 
+  selectFMStation(idx) {
+    if (!this.fmStations.length) return { ok: false, name: this.getCurrentTrack().name };
     this.fmMode = true;
     this.usingCustom = false;
     this._syncCustomPlayback();
@@ -291,38 +352,46 @@ export class MotoAudio {
     if (this.musicGain && this.ctx) {
       this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
     }
+    this.fmIndex = Math.max(0, Math.min(this.fmStations.length - 1, idx));
+    this._playCurrentFM();
+    return { ok: true, mode: 'fm', name: this.getCurrentTrack().name };
+  }
 
-    if (!this.fmStations.length) {
-      this.fmLoading = true;
-      this.onTrackChange?.('FM · Tuning…', true, true);
-      try {
-        const res = await fetch(
-          'https://de1.api.radio-browser.info/json/stations/search?countrycode=IN&order=clickcount&reverse=true&limit=28&hidebroken=true',
-          { signal: AbortSignal.timeout(7000) }
-        );
-        const list = await res.json();
-        this.fmStations = (Array.isArray(list) ? list : [])
-          .filter((s) => typeof s.url_resolved === 'string' && s.url_resolved.startsWith('https://'))
-          .filter((s) => /mp3|aac/i.test(s.codec || '') || /\.(mp3|aac)/i.test(s.url_resolved))
-          .slice(0, 14)
-          .map((s) => ({
-            name: String(s.name || 'India FM').replace(/\s+/g, ' ').trim().slice(0, 20),
-            url: s.url_resolved
-          }));
-      } catch {
-        this.fmStations = [];
-      }
-      this.fmLoading = false;
+  stopFM() {
+    this.fmMode = false;
+    this.fmLoading = false;
+    if (this.fmAudio) {
+      this.fmAudio.pause();
+      this.fmAudio.src = '';
     }
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.12);
+    }
+    this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, false);
+  }
 
+  /** Lazy-fetch free public HTTPS Indian FM stations via open-source Radio Browser API (0 kB until clicked!) */
+  async toggleFM() {
+    if (this.fmMode) {
+      this.stopFM();
+      return { ok: true, mode: 'music', name: this.getCurrentTrack().name };
+    }
+    this.fmMode = true;
+    this.usingCustom = false;
+    this._syncCustomPlayback();
+    this.musicEnabled = true;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+    }
+    this.onTrackChange?.('FM · Tuning…', true, true);
+    await this.ensureFMStations();
     if (!this.fmMode) return { ok: true, mode: 'music', name: this.getCurrentTrack().name };
     if (!this.fmStations.length) {
       this.fmMode = false;
-      if (this.musicGain && this.ctx) this.musicGain.gain.setTargetAtTime(0.44, this.ctx.currentTime, 0.12);
+      if (this.musicGain && this.ctx) this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.12);
       this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, false);
       return { ok: false, mode: 'music', name: this.getCurrentTrack().name };
     }
-
     this.fmIndex = this.fmIndex % this.fmStations.length;
     this._playCurrentFM();
     return { ok: true, mode: 'fm', name: this.getCurrentTrack().name };
@@ -381,6 +450,7 @@ export class MotoAudio {
 
   _syncCustomPlayback() {
     if (this.fmAudio) {
+      this.fmAudio.volume = this.musicVolume * 0.85;
       if (this.fmMode && this.musicEnabled && this.enabled) {
         this.fmAudio.play().catch(() => {});
       } else {
@@ -432,7 +502,7 @@ export class MotoAudio {
       this.ctx = ctx;
 
       this.master = ctx.createGain();
-      this.master.gain.value = this.enabled ? 0.58 : 0;
+      this.master.gain.value = this.enabled ? 0.68 : 0;
       this.master.connect(ctx.destination);
 
       this.comp = ctx.createDynamicsCompressor();
@@ -440,6 +510,11 @@ export class MotoAudio {
       this.comp.knee.value = 16;
       this.comp.ratio.value = 4;
       this.comp.connect(this.master);
+
+      // Independent SFX / Bike volume bus so Music & Bike adjust separately!
+      this.sfxGain = ctx.createGain();
+      this.sfxGain.gain.value = this.enabled ? this.sfxVolume : 0;
+      this.sfxGain.connect(this.comp);
 
       // --- Engine Voice (balanced so music always breathes clearly underneath!) ---
       this.engineBus = ctx.createGain();
@@ -478,7 +553,7 @@ export class MotoAudio {
       this.shaper.connect(this.screamFilter);
       this.screamFilter.connect(this.engineBus);
       this.bodyFilter.connect(this.engineBus);
-      this.engineBus.connect(this.comp);
+      this.engineBus.connect(this.sfxGain);
 
       this.osc1.start(); this.osc2.start(); this.osc3.start(); this.oscSub.start(); this.oscWhine.start();
 
@@ -497,7 +572,7 @@ export class MotoAudio {
       this.windSrc = ctx.createBufferSource(); this.windSrc.buffer = noiseBuf; this.windSrc.loop = true;
       this.windFilter = ctx.createBiquadFilter(); this.windFilter.type = 'bandpass'; this.windFilter.frequency.value = 420; this.windFilter.Q.value = 0.65;
       this.windGain = ctx.createGain(); this.windGain.gain.value = 0;
-      this.windSrc.connect(this.windFilter); this.windFilter.connect(this.windGain); this.windGain.connect(this.comp);
+      this.windSrc.connect(this.windFilter); this.windFilter.connect(this.windGain); this.windGain.connect(this.sfxGain);
       this.windSrc.start();
 
       // Exhaust intake/rasp noise layer (gives each V4/I3/CP4 genuine mechanical bark!)
@@ -518,7 +593,7 @@ export class MotoAudio {
       this.tireSrc = ctx.createBufferSource(); this.tireSrc.buffer = noiseBuf; this.tireSrc.loop = true;
       this.tireFilter = ctx.createBiquadFilter(); this.tireFilter.type = 'bandpass'; this.tireFilter.frequency.value = 1750; this.tireFilter.Q.value = 2.4;
       this.tireGain = ctx.createGain(); this.tireGain.gain.value = 0;
-      this.tireSrc.connect(this.tireFilter); this.tireFilter.connect(this.tireGain); this.tireGain.connect(this.comp);
+      this.tireSrc.connect(this.tireFilter); this.tireFilter.connect(this.tireGain); this.tireGain.connect(this.sfxGain);
       this.tireSrc.start();
 
       // --- Dual-Tone Italian Sportbike Horn (440 Hz + 554.37 Hz) ---
@@ -528,12 +603,12 @@ export class MotoAudio {
       this.hornOscA = ctx.createOscillator(); this.hornOscA.type = 'sawtooth'; this.hornOscA.frequency.value = 440;
       this.hornOscB = ctx.createOscillator(); this.hornOscB.type = 'sawtooth'; this.hornOscB.frequency.value = 554.37;
       this.hornOscA.connect(hornFilter); this.hornOscB.connect(hornFilter);
-      hornFilter.connect(this.hornGain); this.hornGain.connect(this.comp);
+      hornFilter.connect(this.hornGain); this.hornGain.connect(this.sfxGain);
       this.hornOscA.start(); this.hornOscB.start();
 
       // --- Audible, punchy Music Bus (independent mute!) + Guitar Overdrive Amp Shaper ---
       this.musicGain = ctx.createGain();
-      this.musicGain.gain.value = this.musicEnabled ? 0.46 : 0;
+      this.musicGain.gain.value = this._targetMusicGain();
       this.guitarShaper = ctx.createWaveShaper();
       this.guitarShaper.curve = this._makeDriveCurve(7.5);
       this.guitarCab = ctx.createBiquadFilter();
@@ -597,7 +672,10 @@ export class MotoAudio {
   setEnabled(on) {
     this.enabled = on;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(on ? 0.58 : 0, this.ctx.currentTime, 0.05);
+      this.master.gain.setTargetAtTime(on ? 0.68 : 0, this.ctx.currentTime, 0.05);
+    }
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(on ? this.sfxVolume : 0, this.ctx.currentTime, 0.05);
     }
     this._syncCustomPlayback();
   }
@@ -605,7 +683,7 @@ export class MotoAudio {
   setMusicEnabled(on) {
     this.musicEnabled = on;
     if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setTargetAtTime(on && !this.usingCustom && !this.fmMode ? 0.44 : 0, this.ctx.currentTime, 0.12);
+      this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.12);
     }
     this._syncCustomPlayback();
     this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, this.fmMode);
@@ -1001,7 +1079,7 @@ export class MotoAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.28 * strength, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    src.connect(flt); flt.connect(g); g.connect(this.comp);
+    src.connect(flt); flt.connect(g); g.connect(this.sfxGain);
     src.start(now, Math.random(), 0.13);
   }
 
@@ -1017,7 +1095,7 @@ export class MotoAudio {
     g.gain.setValueAtTime(0.01, now);
     g.gain.linearRampToValueAtTime(0.26 * intensity, now + 0.08);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-    src.connect(flt); flt.connect(g); g.connect(this.comp);
+    src.connect(flt); flt.connect(g); g.connect(this.sfxGain);
     src.start(now, Math.random(), 0.38);
   }
 
@@ -1030,7 +1108,7 @@ export class MotoAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.42, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-    o.connect(g); g.connect(this.comp);
+    o.connect(g); g.connect(this.sfxGain);
     o.start(now); o.stop(now + 0.26);
     this.playPop(1.0);
   }
@@ -1050,7 +1128,7 @@ export class MotoAudio {
       g.gain.linearRampToValueAtTime(i === notes.length - 1 ? 0.24 : 0.16, t0 + 0.025);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.85);
       o.connect(g);
-      g.connect(this.comp);
+      g.connect(this.sfxGain);
       o.start(t0);
       o.stop(t0 + 0.9);
     });
@@ -1082,7 +1160,7 @@ export class MotoAudio {
       pg.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.016, pDur));
       puff.connect(puffFlt);
       puffFlt.connect(pg);
-      pg.connect(this.comp);
+      pg.connect(this.sfxGain);
       puff.start(now, Math.random() * 1.4, pDur + 0.015);
 
       // Sharp upper valve/pipe "T!" slap (makes it unmistakably "PHUT / PHAT"!)
@@ -1099,7 +1177,7 @@ export class MotoAudio {
       sg.gain.exponentialRampToValueAtTime(0.001, now + sDur);
       snap.connect(snapFlt);
       snapFlt.connect(sg);
-      sg.connect(this.comp);
+      sg.connect(this.sfxGain);
       snap.start(now, Math.random() * 1.4, sDur + 0.01);
     }
 
@@ -1122,7 +1200,7 @@ export class MotoAudio {
     barkGain.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.018, bDur + 0.006));
     bark.connect(barkFlt);
     barkFlt.connect(barkGain);
-    barkGain.connect(this.comp);
+    barkGain.connect(this.sfxGain);
     bark.start(now);
     bark.stop(now + Math.max(0.022, bDur + 0.015));
 
@@ -1137,7 +1215,7 @@ export class MotoAudio {
     subGain.gain.linearRampToValueAtTime(0.22 * load, now + 0.003);
     subGain.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.017, sSubDur));
     sub.connect(subGain);
-    subGain.connect(this.comp);
+    subGain.connect(this.sfxGain);
     sub.start(now);
     sub.stop(now + Math.max(0.022, sSubDur + 0.01));
   }
@@ -1163,7 +1241,7 @@ export class MotoAudio {
     popGain.gain.linearRampToValueAtTime(0.24 * load, now + 0.003);
     popGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     pop.connect(popGain);
-    popGain.connect(this.comp);
+    popGain.connect(this.sfxGain);
     pop.start(now);
     pop.stop(now + dur + 0.01);
 
@@ -1182,7 +1260,7 @@ export class MotoAudio {
       ng.gain.exponentialRampToValueAtTime(0.001, now + nDur);
       tk.connect(flt);
       flt.connect(ng);
-      ng.connect(this.comp);
+      ng.connect(this.sfxGain);
       tk.start(now, Math.random() * 1.4, nDur + 0.01);
     }
   }
@@ -1206,7 +1284,7 @@ export class MotoAudio {
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(vol, now + 0.003);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
-    osc.connect(flt); flt.connect(g); g.connect(this.comp);
+    osc.connect(flt); flt.connect(g); g.connect(this.sfxGain);
     osc.start(now); osc.stop(now + 0.048);
 
     if (this.noiseBuf) {
@@ -1215,7 +1293,7 @@ export class MotoAudio {
       const cg = ctx.createGain();
       cg.gain.setValueAtTime(vol * 0.42, now);
       cg.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
-      click.connect(cf); cf.connect(cg); cg.connect(this.comp);
+      click.connect(cf); cf.connect(cg); cg.connect(this.sfxGain);
       click.start(now, Math.random() * 1.2, 0.022);
     }
   }

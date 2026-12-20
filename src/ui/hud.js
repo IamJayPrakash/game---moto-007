@@ -48,6 +48,14 @@ export class HUD {
     this.elTouch = document.getElementById('touch');
     this.elTouchShift = document.getElementById('touchShift');
     this.elOverview = document.getElementById('routeOverview');
+    this.elMixerBtn = document.getElementById('mixerBtn');
+    this.elMixerPanel = document.getElementById('mixerPanel');
+    this.elSfxSlider = document.getElementById('sfxVolSlider');
+    this.elMusicSlider = document.getElementById('musicVolSlider');
+    this.elSfxPct = document.getElementById('sfxVolPct');
+    this.elMusicPct = document.getElementById('musicVolPct');
+    this.elFmPanel = document.getElementById('fmPanel');
+    this.elFmList = document.getElementById('fmList');
 
     this.mapCanvas = document.getElementById('map');
     this.mapCtx = this.mapCanvas.getContext('2d');
@@ -111,11 +119,53 @@ export class HUD {
     this.elOverview.hidden = !this.mapOpen;
   }
 
+  toggleMixer(force) {
+    if (!this.elMixerPanel) return;
+    const open = typeof force === 'boolean' ? force : this.elMixerPanel.hidden;
+    this.elMixerPanel.hidden = !open;
+    if (open && this.elFmPanel) this.elFmPanel.hidden = true;
+    this.elMixerBtn?.setAttribute('aria-pressed', String(open));
+  }
+
+  toggleFMPanel(force) {
+    if (!this.elFmPanel) return;
+    const open = typeof force === 'boolean' ? force : this.elFmPanel.hidden;
+    this.elFmPanel.hidden = !open;
+    if (open && this.elMixerPanel) {
+      this.elMixerPanel.hidden = true;
+      this.elMixerBtn?.setAttribute('aria-pressed', 'false');
+    }
+  }
+
+  renderFMStations(stations, activeIdx = -1, fmMode = false) {
+    if (!this.elFmList) return;
+    if (!stations.length) {
+      this.elFmList.innerHTML = '<div class="fmStatus">No live FM streams reachable right now.<br/>Try again or enjoy Built-in Music!</div>';
+      return;
+    }
+    this.elFmList.innerHTML = stations
+      .map(
+        (s, i) =>
+          `<button class="fmItem ${fmMode && i === activeIdx ? 'active' : ''}" data-fm-idx="${i}"><span>${s.name}</span><span class="fmFreq">${s.freq || 'LIVE'}</span></button>`
+      )
+      .join('');
+    this.elFmList.querySelectorAll('[data-fm-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onSelectFM?.(Number(btn.getAttribute('data-fm-idx')));
+      });
+    });
+  }
+
   showHUD(show) {
     this.hud.hidden = !show;
     if (!show && this.elTurnWarn) {
       this.elTurnWarn.hidden = true;
       this.elTurnWarn.textContent = '';
+    }
+    if (!show) {
+      if (this.elMixerPanel) this.elMixerPanel.hidden = true;
+      if (this.elFmPanel) this.elFmPanel.hidden = true;
+      this.elMixerBtn?.setAttribute('aria-pressed', 'false');
     }
   }
 
@@ -135,6 +185,12 @@ export class HUD {
     if (this.elMusicPill) this.elMusicPill.setAttribute('aria-pressed', String(settings.music));
     if (this.elFmBtn) this.elFmBtn.setAttribute('aria-pressed', String(fmMode));
     if (this.elTrackName && trackName) this.elTrackName.textContent = settings.music ? trackName : `${trackName} · Muted`;
+    const sfxPct = Math.round((settings.sfxVolume ?? 0.78) * 100);
+    const musPct = Math.round((settings.musicVolume ?? 0.72) * 100);
+    if (this.elSfxSlider) this.elSfxSlider.value = String(sfxPct);
+    if (this.elMusicSlider) this.elMusicSlider.value = String(musPct);
+    if (this.elSfxPct) this.elSfxPct.textContent = `${sfxPct}%`;
+    if (this.elMusicPct) this.elMusicPct.textContent = `${musPct}%`;
     this.elUnits.textContent = settings.units === 'mph' ? 'mph' : 'km/h';
     this.elGearMode.textContent = settings.transmission === 'manual' ? 'MAN' : 'AUTO';
     this.elCamTag.textContent = camLabel;
@@ -596,6 +652,8 @@ export class HUD {
           <option value="on" ${settings.touchMode === 'on' ? 'selected' : ''}>Always On</option>
           <option value="off" ${settings.touchMode === 'off' ? 'selected' : ''}>Off</option>
         </select></div>
+        <div class="settingRow"><span>Bike / SFX Volume</span><input type="range" min="0" max="100" value="${Math.round((settings.sfxVolume ?? 0.78) * 100)}" data-vol="sfxVolume" style="width:140px;accent-color:#f4a34c;" /></div>
+        <div class="settingRow"><span>Music / FM Volume</span><input type="range" min="0" max="100" value="${Math.round((settings.musicVolume ?? 0.72) * 100)}" data-vol="musicVolume" style="width:140px;accent-color:#f4a34c;" /></div>
         <div class="modalActions">
           <button class="actionBtn" style="padding:10px 26px;font-size:14px;" data-back="1">Done</button>
         </div>
@@ -607,6 +665,11 @@ export class HUD {
         const k = sel.getAttribute('data-s');
         const v = k === 'fpsLimit' ? Number(sel.value) : sel.value;
         this.cb.onSettingChange(k, v);
+      });
+    });
+    this.overlay.querySelectorAll('[data-vol]').forEach((rng) => {
+      rng.addEventListener('input', () => {
+        this.cb.onSettingChange(rng.getAttribute('data-vol'), Number(rng.value) / 100);
       });
     });
     this.overlay.querySelector('[data-back]')?.addEventListener('click', () => {
