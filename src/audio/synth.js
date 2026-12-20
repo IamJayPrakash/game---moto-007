@@ -112,6 +112,15 @@ const ENGINE_VOICES = {
     g2: 0.54, g3: 0.28, gSub: 0.60,
     drive: 4.6, screamMin: 720, screamSpan: 3500, bodyMin: 140, bodySpan: 280,
     lfoRate: 26, lfoDepth: 32.0, whine: 0.22
+  },
+  enfield_thump: {
+    // Classic Royal Enfield 349cc long-stroke single -> iconic pounding "dug-dug-dug" drum thumper!
+    thumper: true,
+    mult: 0.5, h2: 1.0, h3: 1.5, sub: 0.5,
+    w1: 'sine', w2: 'triangle', w3: 'sine',
+    g2: 0.18, g3: 0.05, gSub: 0.35,
+    drive: 1.8, screamMin: 180, screamSpan: 340, bodyMin: 75, bodySpan: 110,
+    lfoRate: 8, lfoDepth: 4.0, whine: 0.0
   }
 };
 
@@ -126,6 +135,7 @@ export class MotoAudio {
     this.basePitch = 1.0;
     this.lastPop = 0;
     this.lastThrottle = 0;
+    this.thumpTimer = 0;
     this.stepTimer = 0;
     this.stepIndex = 0;
     this.trackIndex = 0;
@@ -510,6 +520,64 @@ export class MotoAudio {
     });
   }
 
+  /** Single-cylinder 4-stroke Royal Enfield combustion drum thump ("dug-dug-dug"!) */
+  _triggerThump(rpm, throttle, boostActive) {
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const load = 0.55 + throttle * 0.45 + boostActive * 0.25;
+    const revNorm = Math.min(1, Math.max(0, (rpm - 900) / 5400));
+
+    // 1. Deep bass-drum / heavy-flywheel piston thump (the iconic "DUG"!)
+    const drum = ctx.createOscillator();
+    const drumGain = ctx.createGain();
+    drum.type = 'sine';
+    const fStart = 118 + revNorm * 58 + throttle * 16;
+    const fEnd = 42 + revNorm * 18;
+    const decay = Math.max(0.032, 0.092 - revNorm * 0.048);
+    drum.frequency.setValueAtTime(fStart, now);
+    drum.frequency.exponentialRampToValueAtTime(fEnd, now + decay);
+    drumGain.gain.setValueAtTime(0.001, now);
+    drumGain.gain.linearRampToValueAtTime(0.46 * load, now + 0.005);
+    drumGain.gain.exponentialRampToValueAtTime(0.001, now + decay + 0.018);
+    drum.connect(drumGain);
+    drumGain.connect(this.comp);
+    drum.start(now);
+    drum.stop(now + decay + 0.025);
+
+    // 2. Warm chesty mid-bass punch (makes it unmistakably drum-like even on laptop/phone speakers!)
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(fStart * 1.65, now);
+    body.frequency.exponentialRampToValueAtTime(fEnd * 1.85, now + decay * 0.8);
+    bodyGain.gain.setValueAtTime(0.001, now);
+    bodyGain.gain.linearRampToValueAtTime(0.22 * load, now + 0.004);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + decay * 0.85);
+    body.connect(bodyGain);
+    bodyGain.connect(this.comp);
+    body.start(now);
+    body.stop(now + decay + 0.01);
+
+    // 3. Hollow steel peashooter muffler chuff/bark
+    if (this.noiseBuf) {
+      const chuff = ctx.createBufferSource();
+      chuff.buffer = this.noiseBuf;
+      const flt = ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime(240 + revNorm * 220 + throttle * 110, now);
+      flt.Q.value = 1.65;
+      const ng = ctx.createGain();
+      const nDur = Math.max(0.020, 0.044 - revNorm * 0.018);
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.18 * load, now + 0.003);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + nDur);
+      chuff.connect(flt);
+      flt.connect(ng);
+      ng.connect(this.comp);
+      chuff.start(now, Math.random(), nDur + 0.01);
+    }
+  }
+
   update({ dt = 0.016, active, rpm, throttle, speedMs, slip, boostActive, shiftCut, scrape }) {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -523,12 +591,53 @@ export class MotoAudio {
       return;
     }
 
+    const v = ENGINE_VOICES[this.voiceKey] || ENGINE_VOICES.ducati_v4;
+
+    // Distinct Royal Enfield single-cylinder long-stroke DRUM thumper mode!
+    if (v.thumper) {
+      if (this.lastThrottle > 0.65 && throttle < 0.12 && rpm > 3200) {
+        this.playPop(0.45);
+      }
+      this.lastThrottle = throttle;
+
+      // Subtle warm iron-barrel flywheel hum underneath (keeps zero sportbike whine!)
+      const humFreq = Math.max(28, (rpm / 60) * 0.5);
+      this.osc1.frequency.setTargetAtTime(humFreq, now, 0.03);
+      this.oscSub.frequency.setTargetAtTime(humFreq, now, 0.03);
+      this.whineGain.gain.setTargetAtTime(0, now, 0.03);
+      this.screamFilter.frequency.setTargetAtTime(175 + throttle * 120, now, 0.05);
+      this.bodyFilter.frequency.setTargetAtTime(95 + (rpm / 6200) * 90, now, 0.05);
+      const cut = shiftCut ? 0.18 : 1.0;
+      this.engineBus.gain.setTargetAtTime((0.035 + throttle * 0.03) * cut, now, 0.04);
+
+      // Fire one distinct drum thump every 2 crank revolutions (120 / RPM seconds!)
+      if (!shiftCut) {
+        const basePeriod = Math.max(0.021, 120 / Math.max(680, rpm));
+        this.thumpTimer -= dt;
+        let guard = 0;
+        while (this.thumpTimer <= 0 && guard < 3) {
+          this._triggerThump(rpm, throttle, boostActive);
+          // Slight authentic Bullet idle heartbeat jitter below 1800 RPM!
+          const jitter = rpm < 1800 ? 0.94 + Math.random() * 0.12 : 0.985 + Math.random() * 0.03;
+          this.thumpTimer += basePeriod * jitter;
+          guard++;
+        }
+      }
+
+      const speedNorm = Math.min(1, speedMs / 86);
+      this.windFilter.frequency.setTargetAtTime(280 + speedNorm * 1450 + boostActive * 450, now, 0.05);
+      this.windGain.gain.setTargetAtTime(speedNorm * speedNorm * 0.19 + boostActive * 0.10, now, 0.05);
+      const tireVol = Math.min(0.22, slip * 0.16 + scrape * 0.34);
+      this.tireFilter.frequency.setTargetAtTime(scrape > 0.1 ? 820 : 1700, now, 0.04);
+      this.tireGain.gain.setTargetAtTime(tireVol, now, 0.04);
+      return;
+    }
+
     if (this.lastThrottle > 0.65 && throttle < 0.12 && rpm > 8500) {
       this.playPop(0.55);
     }
     this.lastThrottle = throttle;
 
-    const v = ENGINE_VOICES[this.voiceKey] || ENGINE_VOICES.ducati_v4;
     const f = Math.max(38, (rpm / 60) * v.mult * this.basePitch);
     const revNorm = Math.min(1, rpm / 17000);
 

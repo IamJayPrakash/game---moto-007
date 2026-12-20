@@ -828,7 +828,7 @@ html, body {
   display: flex;
   flex-wrap: nowrap;
   gap: 8px;
-  max-width: min(980px, calc(100vw - 240px));
+  max-width: min(1060px, calc(100vw - 210px));
   overflow-x: auto;
   padding-bottom: 4px;
   scrollbar-width: none;
@@ -836,16 +836,17 @@ html, body {
 }
 .bikeRow::-webkit-scrollbar { display: none; }
 .bikeBtn {
-  flex: 1 0 128px;
-  max-width: 156px;
-  padding: 9px 11px;
+  flex: 1 0 116px;
+  max-width: 146px;
+  padding: 9px 10px;
   text-align: left;
 }
 .bikeBtn strong {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 15px;
+  gap: 7px;
+  font-size: 13.5px;
+  white-space: nowrap;
 }
 .swatch {
   width: 10px;

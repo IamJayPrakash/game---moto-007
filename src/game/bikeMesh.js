@@ -203,6 +203,9 @@ function alignLimb(mesh, p1, p2) {
 
 export function createBikeRig(spec, options = {}) {
   ensureTex();
+  if (spec.bodyStyle === 'cruiser') {
+    return createCruiserRig(spec, options);
+  }
   const isGhost = Boolean(options.ghost);
   const isLite = Boolean(options.lite);
   const aero = spec.aero || 'ducati';
@@ -1054,6 +1057,696 @@ export function createBikeRig(spec, options = {}) {
         flameMat.opacity = Math.min(0.95, flameStrength);
         flameMat.color.setHex(boost > pop ? 0x38d0ff : 0xffaa44);
         flame.scale.set(1, 0.6 + flameStrength * (0.9 + Math.random() * 0.45), 1);
+        flame.visible = true;
+      } else {
+        flame.visible = false;
+      }
+    }
+  };
+}
+
+/**
+ * Authentic Royal Enfield Classic 350 / Bullet retro cruiser rig.
+ * ZERO MotoGP fairings — features steel wire-spoke wheels, teardrop tank w/ gold pinstripe,
+ * round chrome headlight nacelle + twin tiger-eye pilot lamps, rubber fork gaiters,
+ * air-cooled finned single-cylinder engine + chrome crankcase egg covers, crash guard,
+ * long right-side chrome peashooter muffler, twin coil rear shocks, quilted brown sprung
+ * saddle + pillion seat, upright cruiser rider, and retro open-face helmet!
+ */
+function createCruiserRig(spec, options = {}) {
+  const isGhost = Boolean(options.ghost);
+  const isLite = Boolean(options.lite);
+
+  const root = new THREE.Group();
+  const leanPivot = new THREE.Group();
+  const pitchPivot = new THREE.Group();
+  pitchPivot.position.set(0, 0, 0.78);
+  const body = new THREE.Group();
+  body.position.set(0, 0, -0.78);
+  leanPivot.add(pitchPivot);
+  pitchPivot.add(body);
+  root.add(leanPivot);
+
+  const mat = (color, r = 0.2, m = 0.45, extra = {}) =>
+    isGhost
+      ? new THREE.MeshBasicMaterial({ color: 0x62ecff, transparent: true, opacity: 0.3 })
+      : new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m, ...extra });
+
+  const paintMat = mat(spec.color, 0.16, 0.46, { envMapIntensity: 1.35 });
+  const goldMat = mat(spec.accent ?? 0xd4a442, 0.24, 0.85, { envMapIntensity: 1.35 });
+  const chromeMat = mat(0xe4eaf2, 0.12, 0.96, { envMapIntensity: 1.55 });
+  const engineMat = mat(0xb8c0ca, 0.36, 0.78, { envMapIntensity: 1.15 });
+  const frameMat = mat(spec.frameColor ?? 0x15181c, 0.34, 0.55, { envMapIntensity: 1.1 });
+  const tireMat = mat(0x14161a, 0.92, 0.04);
+  const rubberMat = mat(0x181a1f, 0.86, 0.05);
+  const leatherMat = mat(spec.saddleColor ?? 0x5c341d, 0.72, 0.06);
+  const glassMat = isGhost
+    ? mat(0x62ecff)
+    : new THREE.MeshStandardMaterial({
+        color: 0xfff6dd,
+        emissive: 0xffd280,
+        emissiveIntensity: 1.1,
+        roughness: 0.12,
+        metalness: 0.2
+      });
+
+  // Ground contact shadow
+  let shadowMesh = null;
+  if (!isGhost) {
+    shadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.55, 2.95),
+      new THREE.MeshBasicMaterial({
+        map: _shadowTex,
+        transparent: true,
+        opacity: 0.70,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4
+      })
+    );
+    shadowMesh.rotation.x = -Math.PI / 2;
+    shadowMesh.position.y = 0.025;
+    root.add(shadowMesh);
+  }
+
+  // ==================== CLASSIC WIRE-SPOKE WHEELS (19" Front / 18" Rear feel) ====================
+  const makeSpokeWheel = (width, radius) => {
+    const g = new THREE.Group();
+    const tireTube = width * 0.42;
+    const tire = new THREE.Mesh(
+      new THREE.TorusGeometry(radius - tireTube * 0.80, tireTube, isLite ? 8 : 12, isLite ? 18 : 26),
+      tireMat
+    );
+    tire.rotation.y = Math.PI / 2;
+    g.add(tire);
+
+    // Classic polished chrome steel rim hoop
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.70, 0.022, 8, isLite ? 18 : 26), chromeMat);
+    rim.rotation.y = Math.PI / 2;
+    g.add(rim);
+
+    // Classic heavy chrome hub
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, width * 0.65, 12), chromeMat);
+    hub.rotation.z = Math.PI / 2;
+    g.add(hub);
+
+    // Criss-crossing thin steel wire spokes!
+    const spokes = isLite ? 8 : 12;
+    const spGeo = new THREE.CylinderGeometry(0.004, 0.004, radius * 1.38, 4);
+    for (let i = 0; i < spokes; i++) {
+      const sp = new THREE.Mesh(spGeo, chromeMat);
+      sp.rotation.x = (i / spokes) * Math.PI;
+      sp.position.x = i % 2 === 0 ? 0.015 : -0.015;
+      g.add(sp);
+    }
+
+    // Classic single front/rear brake disc or drum plate
+    const disc = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.44, 0.022, 4, 16), engineMat);
+    disc.rotation.y = Math.PI / 2;
+    disc.position.x = -width * 0.30;
+    g.add(disc);
+    return g;
+  };
+
+  const rearR = 0.34;
+  const frontR = 0.35;
+  const rearWheel = makeSpokeWheel(0.145, rearR);
+  rearWheel.position.set(0, rearR, 0.78);
+  body.add(rearWheel);
+
+  // Classic rear steel drive chain sprocket
+  if (!isLite) {
+    const sprocket = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.016, 14), engineMat);
+    sprocket.rotation.z = Math.PI / 2;
+    sprocket.position.set(-0.11, rearR, 0.78);
+    body.add(sprocket);
+  }
+
+  // ==================== FRONT FORKS, GAITERS, NACELLE HEADLIGHT & WIDE CRUISER BARS ====================
+  const steerPivot = new THREE.Group();
+  steerPivot.position.set(0, 0.78, -0.58);
+  body.add(steerPivot);
+
+  const axleF = new THREE.Vector3(0, frontR - 0.78, -0.22); // (0, -0.44, -0.22) -> world (0, 0.35, -0.80)
+  const frontWheel = makeSpokeWheel(0.12, frontR);
+  frontWheel.position.copy(axleF);
+  steerPivot.add(frontWheel);
+
+  // Telescopic forks + iconic pleated black rubber gaiters!
+  for (const sx of [-0.115, 0.115]) {
+    const topPt = new THREE.Vector3(sx, 0.08, -0.02);
+    const botPt = new THREE.Vector3(sx, axleF.y, axleF.z);
+    const forkTube = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 1, 8), frameMat);
+    alignLimb(forkTube, topPt, botPt);
+    steerPivot.add(forkTube);
+
+    // Classic painted upper fork shroud
+    const shroudTop = new THREE.Vector3().lerpVectors(topPt, botPt, 0.34);
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.032, 1, 10), paintMat);
+    alignLimb(shroud, topPt, shroudTop);
+    steerPivot.add(shroud);
+
+    // Pleated rubber fork gaiters (classic Bullet look!)
+    for (let r = 0; r < 5; r++) {
+      const t = 0.38 + r * 0.055;
+      const gp = new THREE.Vector3().lerpVectors(topPt, botPt, t);
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.029, 0.009, 6, 10), rubberMat);
+      rib.position.copy(gp);
+      rib.rotation.x = Math.PI / 2 - 0.36;
+      steerPivot.add(rib);
+    }
+  }
+
+  // Heavy rounded vintage front mudguard + gold pinstripe
+  const fFender = new THREE.Mesh(
+    new THREE.TorusGeometry(frontR + 0.028, 0.068, 8, 16, Math.PI * 0.68),
+    paintMat
+  );
+  fFender.rotation.y = Math.PI / 2;
+  fFender.rotation.z = Math.PI * 0.16;
+  fFender.scale.set(1.0, 1.0, 1.15);
+  fFender.position.copy(axleF);
+  steerPivot.add(fFender);
+
+  const fStripe = new THREE.Mesh(
+    new THREE.TorusGeometry(frontR + 0.097, 0.006, 4, 16, Math.PI * 0.64),
+    goldMat
+  );
+  fStripe.rotation.y = Math.PI / 2;
+  fStripe.rotation.z = Math.PI * 0.18;
+  fStripe.position.copy(axleF);
+  steerPivot.add(fStripe);
+
+  // Iconic Royal Enfield headlight casquette ("Nacelle") + chrome round lens + twin tiger-eye pilot lamps!
+  const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.102, 0.19, 14), paintMat);
+  nacelle.rotation.x = Math.PI / 2;
+  nacelle.position.set(0, 0.01, -0.10);
+  const hlBezel = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.018, 8, 18), chromeMat);
+  hlBezel.position.set(0, 0.01, -0.195);
+  const hlLens = new THREE.Mesh(new THREE.CircleGeometry(0.098, 16), glassMat);
+  hlLens.rotation.y = Math.PI;
+  hlLens.position.set(0, 0.01, -0.197);
+  // Subtle chrome headlamp visor hood
+  const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.108, 0.055, 14, 1, true, 0, Math.PI), chromeMat);
+  hood.rotation.z = Math.PI / 2;
+  hood.rotation.y = Math.PI / 2;
+  hood.position.set(0, 0.016, -0.215);
+  steerPivot.add(nacelle, hlBezel, hlLens, hood);
+
+  // Twin "tiger-eye" pilot lamps flanking the headlight!
+  for (const sx of [-0.115, 0.115]) {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.022, 0.05, 8), chromeMat);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(sx, 0.068, -0.145);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.020, 10), glassMat);
+    lens.rotation.y = Math.PI;
+    lens.position.set(sx, 0.068, -0.172);
+    steerPivot.add(pod, lens);
+  }
+
+  // Round chrome turn indicators
+  for (const sx of [-0.19, 0.19]) {
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.075, 6), chromeMat);
+    stalk.rotation.z = Math.PI / 2;
+    stalk.position.set(sx * 0.85, -0.05, -0.09);
+    const ind = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), mat(0xff9b28, 0.25, 0.1, { emissive: 0x663000 }));
+    ind.position.set(sx, -0.05, -0.09);
+    steerPivot.add(stalk, ind);
+  }
+
+  // Classic single round chrome analog speedometer pod perched atop nacelle
+  const dashPod = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.052, 0.048, 14), chromeMat);
+  dashPod.rotation.x = 0.65;
+  dashPod.position.set(0, 0.135, -0.05);
+  const dashMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0xffe4a8 });
+  const dashFace = new THREE.Mesh(new THREE.CircleGeometry(0.048, 14), dashMat);
+  dashFace.position.set(0, 0.155, -0.032);
+  dashFace.rotation.x = -0.92;
+  steerPivot.add(dashPod, dashFace);
+
+  // Classic tall wide swept-back chrome cruiser handlebars + black rubber grips + round mirrors!
+  const gripL = new THREE.Vector3(-0.37, 0.22, 0.16);
+  const gripR = new THREE.Vector3(0.37, 0.22, 0.16);
+  const riseL = new THREE.Vector3(-0.19, 0.24, 0.04);
+  const riseR = new THREE.Vector3(0.19, 0.24, 0.04);
+  const barGeo = new THREE.CylinderGeometry(0.015, 0.015, 1, 8);
+  const centerBar = new THREE.Mesh(barGeo, chromeMat);
+  alignLimb(centerBar, riseL, riseR);
+  const bL = new THREE.Mesh(barGeo, chromeMat);
+  alignLimb(bL, riseL, gripL);
+  const bR = new THREE.Mesh(barGeo, chromeMat);
+  alignLimb(bR, riseR, gripR);
+  const stL = new THREE.Mesh(barGeo, chromeMat);
+  alignLimb(stL, new THREE.Vector3(-0.07, 0.10, -0.01), new THREE.Vector3(-0.10, 0.23, 0.02));
+  const stR = new THREE.Mesh(barGeo, chromeMat);
+  alignLimb(stR, new THREE.Vector3(0.07, 0.10, -0.01), new THREE.Vector3(0.10, 0.23, 0.02));
+  steerPivot.add(centerBar, bL, bR, stL, stR);
+
+  for (const sx of [-1, 1]) {
+    const gMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.13, 8), rubberMat);
+    gMesh.rotation.z = Math.PI / 2;
+    gMesh.rotation.y = sx * -0.52;
+    gMesh.position.set(sx * 0.34, 0.22, 0.145);
+    steerPivot.add(gMesh);
+
+    // Classic round chrome rear-view mirror on tall slender stalk!
+    const mStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.18, 6), chromeMat);
+    alignLimb(mStalk, new THREE.Vector3(sx * 0.28, 0.23, 0.10), new THREE.Vector3(sx * 0.34, 0.39, 0.08));
+    const mirror = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.014, 14), chromeMat);
+    mirror.rotation.x = Math.PI / 2;
+    mirror.rotation.z = sx * -0.2;
+    mirror.position.set(sx * 0.34, 0.40, 0.08);
+    steerPivot.add(mStalk, mirror);
+  }
+
+  // ==================== DOUBLE-CRADLE BLACK STEEL FRAME, FENDER, SHOCKS & CRASH GUARD ====================
+  const downTube = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 1, 8), frameMat);
+  alignLimb(downTube, new THREE.Vector3(0, 0.78, -0.50), new THREE.Vector3(0, 0.30, -0.34));
+  const spineTube = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1, 8), frameMat);
+  alignLimb(spineTube, new THREE.Vector3(0, 0.78, -0.50), new THREE.Vector3(0, 0.66, 0.28));
+  body.add(downTube, spineTube);
+
+  for (const sx of [-0.14, 0.14]) {
+    const cradleBot = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.68, 6), frameMat);
+    cradleBot.rotation.x = Math.PI / 2;
+    cradleBot.position.set(sx * 0.75, 0.28, -0.02);
+    const swingArm = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.020, 0.56, 8), frameMat);
+    swingArm.rotation.x = Math.PI / 2;
+    swingArm.position.set(sx, 0.34, 0.52);
+    body.add(cradleBot, swingArm);
+
+    // Classic twin-coil chrome rear shock absorber!
+    const topSh = new THREE.Vector3(sx * 1.18, 0.68, 0.56);
+    const botSh = new THREE.Vector3(sx * 1.18, 0.34, 0.78);
+    const shockRod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1, 8), chromeMat);
+    alignLimb(shockRod, topSh, botSh);
+    body.add(shockRod);
+    for (let k = 0; k < 6; k++) {
+      const sp = new THREE.Vector3().lerpVectors(topSh, botSh, 0.22 + k * 0.105);
+      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.006, 6, 10), k % 2 === 0 ? chromeMat : frameMat);
+      coil.position.copy(sp);
+      coil.rotation.x = Math.PI / 2 - 0.55;
+      body.add(coil);
+    }
+
+    // Rider mid-cruiser footpegs
+    const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.11, 8), rubberMat);
+    peg.rotation.z = Math.PI / 2;
+    peg.position.set(sx * 1.65, 0.34, 0.02);
+    body.add(peg);
+  }
+
+  // Iconic tubular black steel engine crash guard / leg guard!
+  for (const sx of [-1, 1]) {
+    const cgVert = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.42, 8), chromeMat);
+    cgVert.position.set(sx * 0.31, 0.48, -0.34);
+    const cgTop = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 1, 8), chromeMat);
+    alignLimb(cgTop, new THREE.Vector3(0, 0.66, -0.38), new THREE.Vector3(sx * 0.31, 0.67, -0.34));
+    const cgBot = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 1, 8), chromeMat);
+    alignLimb(cgBot, new THREE.Vector3(0, 0.30, -0.34), new THREE.Vector3(sx * 0.31, 0.29, -0.34));
+    body.add(cgVert, cgTop, cgBot);
+  }
+
+  // Heavy sweeping steel rear fender + gold pinstripe
+  const rFender = new THREE.Mesh(
+    new THREE.TorusGeometry(rearR + 0.032, 0.088, 8, 18, Math.PI * 0.72),
+    paintMat
+  );
+  rFender.rotation.y = Math.PI / 2;
+  rFender.rotation.z = Math.PI * 0.14;
+  rFender.scale.set(1.0, 1.0, 1.18);
+  rFender.position.set(0, rearR, 0.78);
+  body.add(rFender);
+
+  const rStripe = new THREE.Mesh(
+    new THREE.TorusGeometry(rearR + 0.121, 0.007, 4, 18, Math.PI * 0.66),
+    goldMat
+  );
+  rStripe.rotation.y = Math.PI / 2;
+  rStripe.rotation.z = Math.PI * 0.16;
+  rStripe.position.set(0, rearR, 0.78);
+  body.add(rStripe);
+
+  // Classic painted toolbox side panels under seat
+  for (const sx of [-0.14, 0.14]) {
+    const box = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), paintMat);
+    box.scale.set(0.42, 0.85, 1.25);
+    box.position.set(sx, 0.56, 0.26);
+    body.add(box);
+    const badge = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.025, 0.12), goldMat);
+    badge.position.set(sx + Math.sign(sx) * 0.045, 0.57, 0.26);
+    body.add(badge);
+  }
+
+  // ==================== ICONIC TEARDROP FUEL TANK W/ GOLD PINSTRIPE & KNEE PADS ====================
+  const tankStations = [
+    [-0.48, 0.84, 0.08, 0.06, 0.9, 0.95],
+    [-0.36, 0.88, 0.19, 0.13, 0.78, 0.98],
+    [-0.14, 0.87, 0.21, 0.135, 0.76, 0.98],
+    [0.08, 0.80, 0.14, 0.095, 0.84, 0.95],
+    [0.18, 0.76, 0.07, 0.045, 1, 1]
+  ];
+  body.add(new THREE.Mesh(makeLoftedShell(tankStations, isLite ? 10 : 16), paintMat));
+
+  // Classic rubber tank knee pads + gold heritage emblem wing bars!
+  for (const sx of [-1, 1]) {
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), rubberMat);
+    pad.scale.set(0.22, 0.62, 1.35);
+    pad.position.set(sx * 0.195, 0.82, -0.08);
+    pad.rotation.x = 0.22;
+    const emblem = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.028, 0.16), goldMat);
+    emblem.position.set(sx * 0.21, 0.89, -0.26);
+    emblem.rotation.x = 0.18;
+    body.add(pad, emblem);
+  }
+  const fuelCap = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.044, 0.022, 12), chromeMat);
+  fuelCap.position.set(0, 1.005, -0.22);
+  body.add(fuelCap);
+
+  // ==================== AIR-COOLED FINNED SINGLE-CYLINDER ENGINE & CHROME EGG CRANKCASE ====================
+  const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.26, 14), engineMat);
+  crank.rotation.z = Math.PI / 2;
+  crank.position.set(0, 0.36, -0.04);
+  body.add(crank);
+
+  // Iconic polished chrome oval side engine covers ("Bullet egg")!
+  for (const sx of [-0.145, 0.145]) {
+    const egg = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), chromeMat);
+    egg.scale.set(0.45, 0.86, 1.30);
+    egg.position.set(sx, 0.36, -0.02);
+    body.add(egg);
+  }
+
+  // Tall upright air-cooled cylinder barrel with 7 horizontal cooling fins!
+  const cylCore = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.26, 10), engineMat);
+  cylCore.position.set(0, 0.56, -0.14);
+  body.add(cylCore);
+  for (let i = 0; i < 7; i++) {
+    const w = i >= 4 ? 0.22 : 0.175;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(w, 0.011, w * 0.92), i % 2 === 0 ? engineMat : chromeMat);
+    fin.position.set(0, 0.45 + i * 0.036, -0.14);
+    body.add(fin);
+  }
+  const headCap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.15), chromeMat);
+  headCap.position.set(0, 0.72, -0.14);
+  body.add(headCap);
+
+  // ==================== LONG RIGHT-SIDE CHROME PEASHOOTER / BOTTLE EXHAUST ====================
+  const headerDown = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1, 10), chromeMat);
+  alignLimb(headerDown, new THREE.Vector3(0.06, 0.60, -0.22), new THREE.Vector3(0.20, 0.30, -0.26));
+  const headerMid = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 1, 10), chromeMat);
+  alignLimb(headerMid, new THREE.Vector3(0.20, 0.30, -0.26), new THREE.Vector3(0.21, 0.28, 0.28));
+  // Heavy tapered classic bottle muffler!
+  const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.030, 0.68, 12), chromeMat);
+  muffler.rotation.x = Math.PI / 2 - 0.03;
+  muffler.position.set(0.215, 0.295, 0.62);
+  const muffCone = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.056, 0.14, 12), chromeMat);
+  muffCone.rotation.x = Math.PI / 2 - 0.03;
+  muffCone.position.set(0.215, 0.308, 1.02);
+  body.add(headerDown, headerMid, muffler, muffCone);
+
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: 0xffaa44,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.34, 8), flameMat);
+  flame.rotation.x = Math.PI / 2 - 0.03;
+  flame.position.set(0.215, 0.312, 1.24);
+  body.add(flame);
+
+  // ==================== QUILTED BROWN LEATHER SPRUNG SADDLE + PILLION + GRAB RAIL ====================
+  const saddle = new THREE.Mesh(new THREE.SphereGeometry(0.165, 12, 10), leatherMat);
+  saddle.scale.set(1.08, 0.36, 1.28);
+  saddle.position.set(0, 0.74, 0.26);
+  // Twin shiny chrome saddle coil springs under rider seat!
+  for (const sx of [-0.10, 0.10]) {
+    const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.09, 8), chromeMat);
+    sp.position.set(sx, 0.67, 0.35);
+    body.add(sp);
+  }
+  const pillion = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.075, 0.34), leatherMat);
+  pillion.position.set(0, 0.76, 0.66);
+  // Chrome rear grab rail hoop wrapping pillion
+  const grabBack = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.28, 6), chromeMat);
+  grabBack.rotation.z = Math.PI / 2;
+  grabBack.position.set(0, 0.79, 0.85);
+  for (const sx of [-0.135, 0.135]) {
+    const sideGrab = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.36, 6), chromeMat);
+    sideGrab.rotation.x = Math.PI / 2;
+    sideGrab.position.set(sx, 0.79, 0.67);
+    body.add(sideGrab);
+  }
+  body.add(saddle, pillion, grabBack);
+
+  // Classic vintage round chrome-bezel red taillight + license plate!
+  const tailMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0xff281c });
+  const tailBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.06, 12), chromeMat);
+  tailBezel.rotation.x = Math.PI / 2;
+  tailBezel.position.set(0, 0.63, 1.13);
+  const tailLens = new THREE.Mesh(new THREE.CircleGeometry(0.046, 12), tailMat);
+  tailLens.position.set(0, 0.63, 1.162);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.10, 0.012), mat(0xedeae0, 0.55, 0.1));
+  plate.position.set(0, 0.52, 1.15);
+  plate.rotation.x = -0.25;
+  body.add(tailBezel, tailLens, plate);
+
+  let tailGlow = null;
+  let tailPool = null;
+  if (!isGhost) {
+    tailGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: _tailGlowTex,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    tailGlow.scale.set(0.55, 0.42, 1);
+    tailGlow.position.set(0, 0.63, 1.22);
+    body.add(tailGlow);
+
+    tailPool = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 3.6),
+      new THREE.MeshBasicMaterial({
+        map: _tailGlowTex,
+        transparent: true,
+        opacity: 0.26,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -5
+      })
+    );
+    tailPool.rotation.x = -Math.PI / 2;
+    tailPool.position.set(0, 0.04, 1.9);
+    body.add(tailPool);
+  }
+
+  // Warm vintage halogen headlight ground beam
+  let headBeam = null;
+  if (!isGhost && !isLite) {
+    const poolGeo = new THREE.PlaneGeometry(6.8, 24);
+    poolGeo.rotateX(-Math.PI / 2);
+    const poolMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: new THREE.Color(0xffdfa0) } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor; varying vec2 vUv;
+        void main(){
+          float w = mix(0.12, 0.48, vUv.y);
+          float side = smoothstep(1.0, 0.14, abs(vUv.x - 0.5) / w);
+          float along = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
+          gl_FragColor = vec4(uColor, side * along * 0.24);
+        }
+      `
+    });
+    headBeam = new THREE.Mesh(poolGeo, poolMat);
+    headBeam.position.set(0, 0.045, -12.8);
+    body.add(headBeam);
+  }
+
+  // ==================== RELAXED UPRIGHT ROYAL ENFIELD CRUISER RIDER ====================
+  const riderPivot = new THREE.Group();
+  body.add(riderPivot);
+
+  const jacketMat = mat(spec.suitPrimary ?? 0x3b2619, 0.65, 0.08);
+  const jeansMat = mat(0x212c3c, 0.85, 0.02);
+  const bootMat = mat(0x4a2a16, 0.68, 0.08);
+  const gloveMat = mat(0x201914, 0.62, 0.08);
+  const skinMat = mat(0xc7926b, 0.72, 0.02);
+  const helmMat = mat(spec.helmetColor ?? 0x1a1e24, 0.22, 0.35, { envMapIntensity: 1.3 });
+  const visorMat = mat(spec.helmetVisor ?? 0x26211c, 0.05, 0.88, { envMapIntensity: 1.4 });
+
+  const thighGeo = makeMuscularLimb(0.082, 0.072, 0.058, 10);
+  const shinGeo = makeMuscularLimb(0.060, 0.056, 0.046, 10);
+  const uArmGeo = makeMuscularLimb(0.056, 0.050, 0.042, 10);
+  const fArmGeo = makeMuscularLimb(0.044, 0.040, 0.032, 10);
+  const torsoGeo = makeMuscularLimb(0.168, 0.150, 0.132, 12);
+
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.148, 12, 10), jeansMat);
+  pelvis.scale.set(1.12, 0.72, 1.02);
+  const torsoMesh = new THREE.Mesh(torsoGeo, jacketMat);
+  torsoMesh.scale.set(1.16, 1.0, 0.80);
+  // Subtle gold heritage jacket back stripe
+  const jStripe = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.34, 0.02), goldMat);
+  riderPivot.add(pelvis, torsoMesh, jStripe);
+
+  const shCapL = new THREE.Mesh(new THREE.SphereGeometry(0.060, 10, 8), jacketMat);
+  const shCapR = new THREE.Mesh(new THREE.SphereGeometry(0.060, 10, 8), jacketMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 1, 8), skinMat);
+  riderPivot.add(shCapL, shCapR, neck);
+
+  // Retro open-face / classic dome helmet with chrome trim, brow peak & smoked aviator goggles!
+  const head = new THREE.Group();
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.130, 20, 16), helmMat);
+  dome.scale.set(0.95, 0.96, 1.00);
+  const lowerFace = new THREE.Mesh(new THREE.SphereGeometry(0.104, 14, 10), skinMat);
+  lowerFace.position.set(0, -0.028, -0.022);
+  // Subtle leather collar / neck gaiter framing bottom of jaw
+  const gaiter = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.018, 6, 14), gloveMat);
+  gaiter.rotation.x = Math.PI / 2;
+  gaiter.position.set(0, -0.095, -0.005);
+  const trim = new THREE.Mesh(new THREE.TorusGeometry(0.123, 0.010, 8, 20), chromeMat);
+  trim.rotation.x = Math.PI / 2 - 0.12;
+  trim.position.set(0, -0.018, 0.006);
+  // Classic short vintage sun peak on front brow (-Z)
+  const peak = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.012, 0.075), helmMat);
+  peak.position.set(0, 0.058, -0.122);
+  peak.rotation.x = 0.22;
+  // Smoked aviator goggles across front eyes (-Z)
+  const goggles = new THREE.Mesh(new THREE.CylinderGeometry(0.129, 0.129, 0.048, 16, 1, true, Math.PI * 0.74, Math.PI * 0.52), visorMat);
+  goggles.position.set(0, 0.022, -0.008);
+  const gStrap = new THREE.Mesh(new THREE.TorusGeometry(0.126, 0.008, 6, 18), leatherMat);
+  gStrap.rotation.x = Math.PI / 2;
+  gStrap.position.set(0, 0.022, 0.0);
+  head.add(lowerFace, gaiter, dome, trim, peak, goggles, gStrap);
+  riderPivot.add(head);
+
+  const uArmL = new THREE.Mesh(uArmGeo, jacketMat);
+  const fArmL = new THREE.Mesh(fArmGeo, jacketMat);
+  const uArmR = new THREE.Mesh(uArmGeo, jacketMat);
+  const fArmR = new THREE.Mesh(fArmGeo, jacketMat);
+  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 8), gloveMat);
+  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 8), gloveMat);
+  riderPivot.add(uArmL, fArmL, uArmR, fArmR, handL, handR);
+
+  const thighL = new THREE.Mesh(thighGeo, jeansMat);
+  const shinL = new THREE.Mesh(shinGeo, jeansMat);
+  const thighR = new THREE.Mesh(thighGeo, jeansMat);
+  const shinR = new THREE.Mesh(shinGeo, jeansMat);
+  const bootL = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.11, 4, 8), bootMat);
+  bootL.rotation.x = Math.PI / 2;
+  const bootR = bootL.clone();
+  riderPivot.add(thighL, shinL, thighR, shinR, bootL, bootR);
+
+  const hipPt = new THREE.Vector3();
+  const shoulderPt = new THREE.Vector3();
+  const neckTopPt = new THREE.Vector3();
+  const handLPt = new THREE.Vector3(-0.34, 1.00, -0.43);
+  const handRPt = new THREE.Vector3(0.34, 1.00, -0.43);
+  const pegLPt = new THREE.Vector3(-0.23, 0.36, 0.02);
+  const pegRPt = new THREE.Vector3(0.23, 0.36, 0.02);
+  const _shL = new THREE.Vector3();
+  const _shR = new THREE.Vector3();
+  const _elbL = new THREE.Vector3();
+  const _elbR = new THREE.Vector3();
+  const _hipL = new THREE.Vector3();
+  const _hipR = new THREE.Vector3();
+  const _knL = new THREE.Vector3();
+  const _knR = new THREE.Vector3();
+
+  function solveCruiserPose(lean = 0) {
+    // Classic proud upright Bullet riding posture!
+    const sway = Math.sin(lean) * 0.10;
+    hipPt.set(sway * 0.5, 0.82, 0.25);
+    shoulderPt.set(sway * 0.9, 1.25, 0.14);
+    neckTopPt.set(sway * 0.95, 1.33, 0.11);
+
+    pelvis.position.copy(hipPt);
+    alignLimb(torsoMesh, hipPt, shoulderPt);
+    jStripe.position.set(sway * 0.72, 1.04, 0.32);
+    jStripe.rotation.x = -0.24;
+
+    _shL.set(shoulderPt.x - 0.155, shoulderPt.y - 0.025, shoulderPt.z);
+    _shR.set(shoulderPt.x + 0.155, shoulderPt.y - 0.025, shoulderPt.z);
+    shCapL.position.copy(_shL);
+    shCapR.position.copy(_shR);
+    alignLimb(neck, shoulderPt, neckTopPt);
+    head.position.set(neckTopPt.x, neckTopPt.y + 0.088, neckTopPt.z - 0.015);
+    head.rotation.set(0.03, -lean * 0.28, -lean * 0.15);
+
+    _elbL.set(_shL.x - 0.10, (_shL.y + handLPt.y) * 0.5 - 0.06, (_shL.z + handLPt.z) * 0.5 + 0.04);
+    _elbR.set(_shR.x + 0.10, (_shR.y + handRPt.y) * 0.5 - 0.06, (_shR.z + handRPt.z) * 0.5 + 0.04);
+    handL.position.copy(handLPt);
+    handR.position.copy(handRPt);
+    alignLimb(uArmL, _shL, _elbL);
+    alignLimb(fArmL, _elbL, handLPt);
+    alignLimb(uArmR, _shR, _elbR);
+    alignLimb(fArmR, _elbR, handRPt);
+
+    _hipL.set(hipPt.x - 0.125, hipPt.y - 0.02, hipPt.z - 0.04);
+    _hipR.set(hipPt.x + 0.125, hipPt.y - 0.02, hipPt.z - 0.04);
+    _knL.set(-0.23, 0.65, -0.09);
+    _knR.set(0.23, 0.65, -0.09);
+    bootL.position.copy(pegLPt);
+    bootR.position.copy(pegRPt);
+    alignLimb(thighL, _hipL, _knL);
+    alignLimb(shinL, _knL, pegLPt);
+    alignLimb(thighR, _hipR, _knR);
+    alignLimb(shinR, _knR, pegRPt);
+  }
+
+  solveCruiserPose(0);
+
+  return {
+    root,
+    leanPivot,
+    pitchPivot,
+    body,
+    steerPivot,
+    frontWheel,
+    rearWheel,
+    riderPivot,
+    shadowMesh,
+    tailMat,
+    tailGlow,
+    flame,
+    flameMat,
+    dashMat,
+    headBeam,
+
+    updatePose({ wheelSpin = 0, lean = 0, steer = 0, pitch = 0, brake = 0, boost = 0, pop = 0 }) {
+      leanPivot.rotation.z = -lean;
+      pitchPivot.rotation.x = pitch;
+      steerPivot.rotation.y = steer * 0.24;
+      frontWheel.rotation.x = -wheelSpin;
+      rearWheel.rotation.x = -wheelSpin;
+
+      solveCruiserPose(lean);
+
+      if (shadowMesh) {
+        shadowMesh.position.x = Math.sin(lean) * 0.18;
+        shadowMesh.material.opacity = Math.max(0.32, 0.70 - Math.abs(pitch) * 0.6);
+      }
+      if (!isGhost && tailGlow) {
+        tailGlow.material.opacity = 0.36 + brake * 0.64;
+        tailGlow.scale.set(0.50 + brake * 0.60, 0.38 + brake * 0.42, 1);
+        tailMat.color.setHex(brake > 0.15 ? 0xff4532 : 0xcc1f18);
+        if (tailPool) {
+          tailPool.material.opacity = 0.18 + brake * 0.48;
+        }
+      }
+      const flameStrength = Math.max(boost, pop);
+      if (flameStrength > 0.04 && !isGhost) {
+        flameMat.opacity = Math.min(0.65, flameStrength * 0.7);
+        flame.scale.set(1, 0.5 + flameStrength * 0.7, 1);
         flame.visible = true;
       } else {
         flame.visible = false;

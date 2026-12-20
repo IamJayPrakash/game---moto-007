@@ -245,9 +245,10 @@ export class HUD {
     this.elGear.textContent = String(bike.gear);
 
     const rpmNorm = Math.max(0, Math.min(1, bike.rpm / 16000));
+    const redlineRatio = bike.rpm / (bike.spec?.redlineRpm || 16000);
     this.elRpmArc.setAttribute('stroke-dasharray', `${(rpmNorm * 100).toFixed(1)} 100`);
-    this.elRpmArc.setAttribute('stroke', rpmNorm > 0.88 ? '#ff4e3b' : '#ffffff');
-    this.elGear.classList.toggle('shiftFlash', rpmNorm > 0.91);
+    this.elRpmArc.setAttribute('stroke', redlineRatio > 0.88 ? '#ff4e3b' : '#ffffff');
+    this.elGear.classList.toggle('shiftFlash', redlineRatio > 0.91);
     const lines = document.getElementById('speedLines');
     if (lines) {
       const spdAlpha = Math.max(0, Math.min(0.85, ((kmh - 155) / 145) * 0.52 + bike.boostActive * 0.35));

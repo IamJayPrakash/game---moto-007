@@ -238,8 +238,8 @@ export const BIKES = [
     exhaust: 'peashooter',
     tailAero: 'clean',
     noseShape: 'round',
-    color: 0x16382b,       // Classic Royal Green
-    accent: 0xd4a442,      // Hand-painted Antique Gold pinstripe
+    color: 0x205941,       // Classic Royal British Racing Green
+    accent: 0xd9a845,      // Hand-painted Antique Gold pinstripe
     frameColor: 0x15181c,  // Gloss black double-cradle steel frame
     wheelRim: 0xd8dde4,    // Polished chrome wire rims
     forkColor: 0x1b1e24,   // Black fork lowers + rubber gaiters
