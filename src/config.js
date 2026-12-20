@@ -16,7 +16,10 @@ export const BIKES = [
     name: 'Verona R4',
     engineLabel: '998cc Inline-4',
     layout: 'I4',
-    exhaust: 'side',
+    aero: 'ducati',
+    exhaust: 'undertail',
+    tailAero: 'stego',
+    noseShape: 'blunt',
     color: 0xd93025,       // Corsa Red
     accent: 0xf4f4ed,      // Pearl White
     frameColor: 0x2a3038,
@@ -48,7 +51,10 @@ export const BIKES = [
     name: 'Furia V4R',
     engineLabel: '1103cc V4 Desmo',
     layout: 'V4',
+    aero: 'aprilia',
     exhaust: 'undertail',
+    tailAero: 'legwings',
+    noseShape: 'swept',
     color: 0x202630,       // Satin Carbon
     accent: 0xf4a34c,      // Amber Gold
     frameColor: 0x1a1e26,
@@ -80,7 +86,10 @@ export const BIKES = [
     name: 'Saetta 880',
     engineLabel: '888cc Triple',
     layout: 'I3',
-    exhaust: 'side',
+    aero: 'triple',
+    exhaust: 'triple',
+    tailAero: 'clean',
+    noseShape: 'round',
     color: 0x128996,       // Alpine Teal
     accent: 0xe6eef2,      // Brushed Silver
     frameColor: 0x2f3742,
@@ -112,7 +121,10 @@ export const BIKES = [
     name: 'Lampo ZX10',
     engineLabel: '998cc Screamer I4',
     layout: 'I4',
-    exhaust: 'side',
+    aero: 'kawasaki',
+    exhaust: 'megaphone',
+    tailAero: 'fins',
+    noseShape: 'shovel',
     color: 0x1eb04a,       // Viper Green
     accent: 0x191d24,      // Carbon Black
     frameColor: 0x21262e,
@@ -144,7 +156,10 @@ export const BIKES = [
     name: 'Azzurra M1',
     engineLabel: '1000cc Crossplane',
     layout: 'V4',
-    exhaust: 'side',
+    aero: 'yamaha',
+    exhaust: 'stubby',
+    tailAero: 'clean',
+    noseShape: 'round',
     color: 0x1e58d8,       // Racing Cobalt
     accent: 0xede636,      // Fluo Yellow
     frameColor: 0x28303c,
@@ -176,7 +191,10 @@ export const BIKES = [
     name: 'Bianca GP25',
     engineLabel: '1000cc Factory V4',
     layout: 'V4',
-    exhaust: 'undertail',
+    aero: 'factory',
+    exhaust: 'twinhigh',
+    tailAero: 'stego',
+    noseShape: 'swept',
     color: 0xe9ecf2,       // Pearl Titanium
     accent: 0xff5a1f,      // Sunset Orange
     frameColor: 0x252b34,

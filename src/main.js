@@ -215,6 +215,15 @@ const hud = new HUD(route, {
     } else if (act === 'boost') {
       touchHeld.add('boost');
       setTimeout(() => touchHeld.delete('boost'), 450);
+    } else if (act === 'horn') {
+      audio.playHornTap();
+      if (settings.mode === 'traffic') {
+        for (const c of traffic.cars) {
+          if (c.s > bike.s && c.s - bike.s < 80 && !c.oncoming) {
+            c.d = Math.min(3.55, c.d + 0.55); // nudges cruising cars slightly aside!
+          }
+        }
+      }
     } else if (act === 'upshift') {
       bike.shiftUp();
       audio.playPop(0.8);
@@ -259,6 +268,14 @@ window.addEventListener('keydown', (e) => {
     } else if (state === 'playing' || state === 'countdown') {
       hud.toggleMap();
     }
+  } else if (code === 'KeyH' && (state === 'playing' || state === 'countdown')) {
+    audio.unlock();
+    audio.setHorn(true);
+    if (settings.mode === 'traffic') {
+      for (const c of traffic.cars) {
+        if (c.s > bike.s && c.s - bike.s < 80 && !c.oncoming) c.d = Math.min(3.55, c.d + 0.55);
+      }
+    }
   } else if (code === 'KeyR' && state === 'playing') {
     bike.recover();
   } else if (code === 'KeyE' && state === 'playing' && settings.transmission === 'manual') {
@@ -269,7 +286,10 @@ window.addEventListener('keydown', (e) => {
     audio.playPop(0.6);
   }
 });
-window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (e.code === 'KeyH') audio.setHorn(false);
+});
 
 // Touch hold controls
 document.querySelectorAll('[data-hold]').forEach((btn) => {

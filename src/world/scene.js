@@ -301,9 +301,10 @@ export class WorldScene {
     });
 
     this.railMat = new THREE.MeshStandardMaterial({
-      color: 0xadb4be,
-      roughness: 0.45,
-      metalness: 0.65
+      color: 0xc2c8d0,
+      roughness: 0.42,
+      metalness: 0.58,
+      side: THREE.DoubleSide // Fixes back-face culling on RIGHT guardrail!
     });
 
     const step = this.route.step;
@@ -451,11 +452,16 @@ export class WorldScene {
           const rx = this.route.rx[i], rz = this.route.rz[i];
           const wx = px + rx * railOff * side;
           const wz = pz + rz * railOff * side;
-          gPos.push(wx, py + 0.36, wz);
-          gPos.push(wx, py + 0.72, wz);
+          gPos.push(wx, py + 0.40, wz);
+          gPos.push(wx, py + 0.80, wz);
           if (i < iEnd) {
             const b = baseOff + (i - iStart) * 2;
-            gIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+            if (side < 0) {
+              gIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+            } else {
+              // Inward-facing winding for right-side guardrail!
+              gIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+            }
           }
         }
       }
@@ -741,17 +747,47 @@ export class WorldScene {
       return m;
     };
 
-    // Guardrail posts + glowing amber/red delineator tabs
+    // Guardrail posts + glowing amber/red delineator tabs + blinking cliff hazard beacons!
+    const beaconPositions = [];
+    for (let i = 0; i < this.route.count; i += 8) {
+      const s = i * this.route.step;
+      const px = this.route.px[i], py = this.route.py[i], pz = this.route.pz[i];
+      const rx = this.route.rx[i], rz = this.route.rz[i];
+      // Right-side cliff edge ALWAYS gets glowing blinking yellow boundary markers; left gets them on curves!
+      beaconPositions.push(px + rx * (hw + 0.85), py + 0.90, pz + rz * (hw + 0.85));
+      if (Math.abs(this.route.curv[i]) > 0.0022 || i % 16 === 0) {
+        beaconPositions.push(px - rx * (hw + 0.85), py + 0.90, pz - rz * (hw + 0.85));
+      }
+      void s;
+    }
+
     makeInst(
-      new THREE.BoxGeometry(0.11, 0.78, 0.11),
-      new THREE.MeshStandardMaterial({ color: 0x67707a, roughness: 0.65, metalness: 0.5 }),
+      new THREE.BoxGeometry(0.11, 0.84, 0.11),
+      new THREE.MeshStandardMaterial({ color: 0x6c7580, roughness: 0.62, metalness: 0.5 }),
       postMatrices
     );
     makeInst(
-      new THREE.BoxGeometry(0.16, 0.12, 0.06),
-      new THREE.MeshBasicMaterial({ color: 0xf4a34c }),
+      new THREE.BoxGeometry(0.16, 0.12, 0.07),
+      new THREE.MeshBasicMaterial({ color: 0xffb838 }),
       reflectorMatrices
     );
+    if (beaconPositions.length) {
+      const bGeo = new THREE.BufferGeometry();
+      bGeo.setAttribute('position', new THREE.Float32BufferAttribute(beaconPositions, 3));
+      const bTex = createGlowTexture('rgba(255,232,110,1)', 'rgba(255,176,32,0.58)');
+      this.beaconMat = new THREE.PointsMaterial({
+        map: bTex,
+        size: 1.9,
+        sizeAttenuation: true,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      const bPts = new THREE.Points(bGeo, this.beaconMat);
+      bPts.frustumCulled = false;
+      this.scene.add(bPts);
+    }
 
     // 3-tier organic Alpine Pines
     makeInst(new THREE.ConeGeometry(2.8, 3.6, 7), new THREE.MeshStandardMaterial({ color: 0x1f3626, roughness: 0.94 }), pineBotMatrices);
@@ -1025,9 +1061,13 @@ export class WorldScene {
     this.rim.position.set(playerPos.x - sd.x * 45, playerPos.y + 18, playerPos.z - sd.z * 45);
     this.rim.target.position.copy(playerPos);
 
-    // Lighthouse sweep
+    // Lighthouse sweep + pulsing amber guardrail boundary beacons
     if (this.lighthouseBeam) {
       this.lighthouseBeam.rotation.y += dt * 0.68;
+    }
+    if (this.beaconMat) {
+      const pulse = 0.42 + 0.58 * Math.pow(0.5 + 0.5 * Math.sin(time * 4.4), 2.2);
+      this.beaconMat.opacity = pulse;
     }
 
     // Stream/cull road chunks around player distance

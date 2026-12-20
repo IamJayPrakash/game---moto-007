@@ -3,17 +3,99 @@ import { createContactShadowTexture, createGlowTexture } from '../world/textures
 
 let _shadowTex = null;
 let _tailGlowTex = null;
+let _suitTexCache = new Map();
 
 function ensureTex() {
   if (!_shadowTex) _shadowTex = createContactShadowTexture();
   if (!_tailGlowTex) _tailGlowTex = createGlowTexture('rgba(255,68,48,1)', 'rgba(255,22,12,0.42)');
 }
 
+function getSuitTexture(primaryHex, accentHex) {
+  const key = `${primaryHex}_${accentHex}`;
+  if (_suitTexCache.has(key)) return _suitTexCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const pCol = '#' + primaryHex.toString(16).padStart(6, '0');
+  const aCol = '#' + accentHex.toString(16).padStart(6, '0');
+  ctx.fillStyle = pCol;
+  ctx.fillRect(0, 0, 128, 128);
+  // Subtle leather grain + stitched vertical center zip + armored side chevron bands
+  ctx.fillStyle = 'rgba(255,255,255,0.04)';
+  for (let y = 0; y < 128; y += 6) ctx.fillRect(0, y, 128, 1);
+  ctx.fillStyle = aCol;
+  ctx.fillRect(10, 0, 16, 128);
+  ctx.fillRect(102, 0, 16, 128);
+  ctx.fillStyle = 'rgba(10,12,16,0.55)';
+  ctx.fillRect(61, 0, 6, 128);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(27, 0); ctx.lineTo(27, 128);
+  ctx.moveTo(101, 0); ctx.lineTo(101, 128);
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _suitTexCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Smooth multi-station lofted BufferGeometry builder — creates authentic sculpted
+ * fiberglass/carbon MotoGP race bodywork with zero boxy blocks!
+ * Each station: [z, centerY, halfWidth, halfHeight, topPinch=1, bottomPinch=1]
+ */
+function makeLoftedShell(stations, radialSegs = 14) {
+  const pos = [];
+  const idx = [];
+  for (let i = 0; i < stations.length; i++) {
+    const [z, cy, hw, hh, topP = 1, botP = 1] = stations[i];
+    for (let j = 0; j <= radialSegs; j++) {
+      const a = (j / radialSegs) * Math.PI * 2;
+      const sx = Math.sin(a);
+      const sy = Math.cos(a);
+      const pinch = sy > 0 ? topP : botP;
+      const x = sx * hw * (1 - (1 - pinch) * Math.abs(sy));
+      const y = cy + sy * hh;
+      pos.push(x, y, z);
+    }
+  }
+  const stride = radialSegs + 1;
+  for (let i = 0; i < stations.length - 1; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * stride + j;
+      const b = a + stride;
+      idx.push(a, b, a + 1);
+      idx.push(a + 1, b, b + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Muscular tapered limb using LatheGeometry (much more realistic than plain cylinders!) */
+function makeMuscularLimb(rTop, rMid, rBot, segs = 10) {
+  const pts = [
+    new THREE.Vector2(0.001, -0.5),
+    new THREE.Vector2(rBot, -0.46),
+    new THREE.Vector2(rBot * 1.06, -0.22),
+    new THREE.Vector2(rMid, 0.05),
+    new THREE.Vector2(rMid * 1.05, 0.24),
+    new THREE.Vector2(rTop, 0.45),
+    new THREE.Vector2(0.001, 0.5)
+  ];
+  return new THREE.LatheGeometry(pts, segs);
+}
+
 const _up = new THREE.Vector3(0, 1, 0);
 const _dir = new THREE.Vector3();
 const _mid = new THREE.Vector3();
 
-/** Exact endpoint-to-endpoint limb placement — guarantees zero disconnected joints! */
 function alignLimb(mesh, p1, p2) {
   _dir.subVectors(p2, p1);
   const len = _dir.length();
@@ -26,14 +108,11 @@ function alignLimb(mesh, p1, p2) {
   }
 }
 
-/**
- * High-craft sculpted MotoGP superbike + mathematically jointed articulated rider.
- * Uses smooth Lathe/Capsule/Torus/Cylinder silhouettes — zero boxy blocks, zero external GLB downloads!
- */
 export function createBikeRig(spec, options = {}) {
   ensureTex();
   const isGhost = Boolean(options.ghost);
   const isLite = Boolean(options.lite);
+  const aero = spec.aero || 'ducati';
 
   const root = new THREE.Group();
   const leanPivot = new THREE.Group();
@@ -45,27 +124,27 @@ export function createBikeRig(spec, options = {}) {
   pitchPivot.add(body);
   root.add(leanPivot);
 
-  const mat = (color, r = 0.25, m = 0.42, extra = {}) =>
+  const mat = (color, r = 0.2, m = 0.42, extra = {}) =>
     isGhost
       ? new THREE.MeshBasicMaterial({ color: 0x62ecff, transparent: true, opacity: 0.3 })
       : new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m, ...extra });
 
-  const paintMat = mat(spec.color, spec.roughness ?? 0.18, spec.metalness ?? 0.38);
-  const accentMat = mat(spec.accent, 0.24, 0.28);
-  const frameMat = mat(spec.frameColor ?? 0x262c34, 0.38, 0.78);
-  const darkMat = mat(0x16191f, 0.72, 0.16);
-  const forkMat = mat(spec.forkColor ?? 0xe6ad4c, 0.22, 0.88);
-  const tireMat = mat(0x14161a, 0.88, 0.04);
-  const rimMat = mat(spec.wheelRim ?? spec.color, 0.22, 0.65);
-  const metalMat = mat(0xc2cad4, 0.28, 0.88);
+  const paintMat = mat(spec.color, spec.roughness ?? 0.16, spec.metalness ?? 0.42);
+  const accentMat = mat(spec.accent, 0.22, 0.30);
+  const carbonMat = mat(0x161920, 0.38, 0.55);
+  const frameMat = mat(spec.frameColor ?? 0x262d36, 0.36, 0.78);
+  const forkMat = mat(spec.forkColor ?? 0xe6ad4c, 0.20, 0.90);
+  const tireMat = mat(0x131519, 0.90, 0.04);
+  const rimMat = mat(spec.wheelRim ?? spec.color, 0.20, 0.68);
+  const metalMat = mat(0xc8d0da, 0.26, 0.90);
   const glassMat = isGhost
     ? mat(0x62ecff)
     : new THREE.MeshStandardMaterial({
         color: 0x10192b,
         roughness: 0.08,
-        metalness: 0.65,
+        metalness: 0.72,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.44,
         side: THREE.DoubleSide
       });
 
@@ -73,7 +152,7 @@ export function createBikeRig(spec, options = {}) {
   let shadowMesh = null;
   if (!isGhost) {
     shadowMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.4, 2.75),
+      new THREE.PlaneGeometry(1.45, 2.8),
       new THREE.MeshBasicMaterial({
         map: _shadowTex,
         transparent: true,
@@ -88,7 +167,7 @@ export function createBikeRig(spec, options = {}) {
     root.add(shadowMesh);
   }
 
-  // ==================== WHEELS (6-Spoke Racing Alloy + Perforated Discs) ====================
+  // ==================== WHEELS (6-Spoke Racing Alloy + Discs) ====================
   const wheelR = 0.315;
   const makeWheel = (width, radius) => {
     const g = new THREE.Group();
@@ -100,35 +179,29 @@ export function createBikeRig(spec, options = {}) {
     tire.rotation.y = Math.PI / 2;
     g.add(tire);
 
-    // Outer alloy rim hoop + colored racing stripe
-    const hoop = new THREE.Mesh(
-      new THREE.TorusGeometry(radius * 0.68, 0.019, 6, isLite ? 14 : 20),
-      darkMat
-    );
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.68, 0.019, 6, isLite ? 14 : 22), carbonMat);
     hoop.rotation.y = Math.PI / 2;
     g.add(hoop);
 
     for (const sx of [-width * 0.21, width * 0.21]) {
-      const stripe = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.69, 0.008, 4, isLite ? 14 : 20), rimMat);
+      const stripe = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.69, 0.009, 4, isLite ? 14 : 22), rimMat);
       stripe.rotation.y = Math.PI / 2;
       stripe.position.x = sx;
       g.add(stripe);
     }
 
-    // Center hub + real visible racing spokes!
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, width * 0.56, 10), frameMat);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, width * 0.56, 10), frameMat);
     hub.rotation.z = Math.PI / 2;
     g.add(hub);
 
     const spokeCount = isLite ? 5 : 6;
-    const spokeGeo = new THREE.BoxGeometry(0.022, radius * 1.32, 0.018);
+    const spokeGeo = new THREE.BoxGeometry(0.021, radius * 1.32, 0.019);
     for (let i = 0; i < spokeCount; i++) {
-      const sp = new THREE.Mesh(spokeGeo, darkMat);
+      const sp = new THREE.Mesh(spokeGeo, carbonMat);
       sp.rotation.x = (i / spokeCount) * Math.PI;
       g.add(sp);
     }
 
-    // Dual floating brake discs + caliper accents
     const discGeo = new THREE.TorusGeometry(radius * 0.49, 0.024, 4, 16);
     for (const sx of [-width * 0.28, width * 0.28]) {
       const disc = new THREE.Mesh(discGeo, metalMat);
@@ -143,7 +216,6 @@ export function createBikeRig(spec, options = {}) {
   rearWheel.position.set(0, wheelR, 0.72);
   body.add(rearWheel);
 
-  // Rear axle sprocket & chain hint
   if (!isLite) {
     const sprocket = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.014, 12), metalMat);
     sprocket.rotation.z = Math.PI / 2;
@@ -151,7 +223,7 @@ export function createBikeRig(spec, options = {}) {
     body.add(sprocket);
   }
 
-  // Front steering assembly (forks, triple clamp, clip-on bars, fender, front wheel)
+  // Front steering assembly
   const steerPivot = new THREE.Group();
   steerPivot.position.set(0, 0.72, -0.56);
   body.add(steerPivot);
@@ -160,7 +232,6 @@ export function createBikeRig(spec, options = {}) {
   frontWheel.position.set(0, wheelR - 0.72, -0.16);
   steerPivot.add(frontWheel);
 
-  // Inverted gold anodized forks + brake calipers
   for (const sx of [-0.12, 0.12]) {
     const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.026, 0.44, 8), forkMat);
     upper.position.set(sx, -0.14, -0.05);
@@ -168,15 +239,16 @@ export function createBikeRig(spec, options = {}) {
     const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.02, 0.30, 8), metalMat);
     lower.position.set(sx, -0.34, -0.125);
     lower.rotation.x = 0.34;
-    steerPivot.add(upper, lower);
+    // Radial Brembo-style brake caliper accent
+    const cal = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.075, 0.052), accentMat);
+    cal.position.set(sx * 0.92, -0.37, -0.08);
+    steerPivot.add(upper, lower, cal);
   }
 
-  // Triple clamp + steering damper
   const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.032, 0.12), frameMat);
   clamp.position.set(0, 0.06, 0.0);
   steerPivot.add(clamp);
 
-  // Clip-on handlebars + rubber grips (exact positions match rider hands!)
   const gripL = new THREE.Vector3(-0.26, 0.09, 0.07);
   const gripR = new THREE.Vector3(0.26, 0.09, 0.07);
   const barGeo = new THREE.CylinderGeometry(0.015, 0.015, 1, 6);
@@ -186,7 +258,6 @@ export function createBikeRig(spec, options = {}) {
   alignLimb(barR, new THREE.Vector3(0.10, 0.07, 0.01), gripR);
   steerPivot.add(barL, barR);
 
-  // Brake & clutch levers + grips
   for (const sx of [-1, 1]) {
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.11, 6), tireMat);
     grip.rotation.z = Math.PI / 2;
@@ -195,153 +266,345 @@ export function createBikeRig(spec, options = {}) {
     steerPivot.add(grip);
   }
 
-  // Sculpted front mudguard arching cleanly over the top of front tire
-  const fender = new THREE.Mesh(
-    new THREE.TorusGeometry(wheelR + 0.025, 0.052, 6, 12, Math.PI * 0.56),
-    paintMat
-  );
+  const fender = new THREE.Mesh(new THREE.TorusGeometry(wheelR + 0.025, 0.052, 6, 12, Math.PI * 0.56), paintMat);
   fender.rotation.y = Math.PI / 2;
   fender.rotation.z = Math.PI * 0.22;
   fender.scale.set(1.0, 1.0, 1.45);
   fender.position.set(0, wheelR - 0.72, -0.16);
   steerPivot.add(fender);
 
-  // Rear tire hugger
-  const hugger = new THREE.Mesh(
-    new THREE.TorusGeometry(wheelR + 0.028, 0.062, 6, 10, Math.PI * 0.42),
-    darkMat
-  );
+  // Fork-mounted mini spoilers on Factory GP25 & Aprilia RS-GP!
+  if (!isLite && (aero === 'factory' || aero === 'aprilia')) {
+    for (const sx of [-1, 1]) {
+      const fWing = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.014, 0.09), carbonMat);
+      fWing.position.set(sx * 0.17, -0.30, -0.09);
+      fWing.rotation.z = sx * -0.25;
+      steerPivot.add(fWing);
+    }
+  }
+
+  // Rear tire hugger + swingarm
+  const hugger = new THREE.Mesh(new THREE.TorusGeometry(wheelR + 0.028, 0.062, 6, 10, Math.PI * 0.42), carbonMat);
   hugger.rotation.y = Math.PI / 2;
   hugger.rotation.z = Math.PI * 0.42;
   hugger.scale.set(1.0, 1.0, 1.45);
   hugger.position.set(0, wheelR, 0.72);
   body.add(hugger);
 
-  // Glowing MotoGP TFT Dash (clear & crisp in Onboard cam)
+  // Glowing TFT dash
   const dashMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0x101c2c });
   const dash = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.082, 0.018), dashMat);
-  dash.position.set(0, 0.89, -0.58);
+  dash.position.set(0, 0.90, -0.58);
   dash.rotation.x = -0.4;
   body.add(dash);
   if (!isGhost) {
     const revBar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.013, 0.022), new THREE.MeshBasicMaterial({ color: 0xf4a34c }));
-    revBar.position.set(0, 0.916, -0.577);
+    revBar.position.set(0, 0.926, -0.577);
     revBar.rotation.x = -0.4;
     const spdGlow = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.024, 0.022), new THREE.MeshBasicMaterial({ color: 0xe6f2ff }));
-    spdGlow.position.set(0, 0.882, -0.577);
+    spdGlow.position.set(0, 0.892, -0.577);
     spdGlow.rotation.x = -0.4;
     body.add(revBar, spdGlow);
   }
 
-  // ==================== SCULPTED CHASSIS, FAIRINGS, TANK & TAIL ====================
-  // Engine core + twin-spar aluminum frame
-  const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.20, 0.34, 10), darkMat);
-  engine.rotation.z = Math.PI / 2;
-  engine.position.set(0, 0.46, 0.04);
-  body.add(engine);
-
+  // Twin-spar frame + swingarm + footpegs
   for (const sx of [-0.17, 0.17]) {
-    const spar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.028, 0.68, 6), frameMat);
+    const spar = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.026, 0.68, 6), frameMat);
     alignLimb(spar, new THREE.Vector3(sx, 0.72, -0.42), new THREE.Vector3(sx, 0.47, 0.20));
     body.add(spar);
 
-    // Sculpted rear swingarm
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.072, 0.62), frameMat);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.078, 0.64), frameMat);
     arm.position.set(sx * 0.82, 0.36, 0.46);
     arm.rotation.x = 0.08;
     body.add(arm);
 
-    // Footpeg mounted cleanly where rider boots rest!
     const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 6), metalMat);
     peg.rotation.z = Math.PI / 2;
     peg.position.set(sx * 1.25, 0.42, 0.22);
     body.add(peg);
   }
 
-  // Smooth sculpted lower/side fairing using tapered rounded Lathe/Capsules (much lighter & smoother than ExtrudeGeometry!)
-  const noseShell = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), paintMat);
-  noseShell.scale.set(0.95, 0.82, 1.85);
-  noseShell.position.set(0, 0.69, -0.56);
-  noseShell.rotation.x = 0.18;
-  body.add(noseShell);
+  // ==================== 6 DISTINCT SCULPTED LOFTED MOTOGP FAIRINGS ====================
+  let fairingStations;
+  let tankStations;
+  let tailStations;
 
-  // Ram-air intake mouth on nose tip
+  if (aero === 'ducati') {
+    // Verona R4 (Desmosedici): Blunt wide muscular front, high bulbous tank, sharp tall tail
+    fairingStations = [
+      [-0.96, 0.70, 0.09, 0.07, 0.85, 0.85],
+      [-0.78, 0.66, 0.23, 0.19, 0.78, 0.92],
+      [-0.50, 0.56, 0.26, 0.28, 0.72, 0.95],
+      [-0.18, 0.51, 0.24, 0.25, 0.78, 0.92],
+      [0.14, 0.44, 0.18, 0.17, 0.85, 0.85],
+      [0.34, 0.39, 0.06, 0.08, 1, 1]
+    ];
+    tankStations = [
+      [-0.42, 0.86, 0.13, 0.09, 0.75, 1],
+      [-0.14, 0.89, 0.20, 0.14, 0.68, 1],
+      [0.12, 0.83, 0.15, 0.10, 0.8, 1],
+      [0.24, 0.77, 0.08, 0.05, 1, 1]
+    ];
+    tailStations = [
+      [0.34, 0.79, 0.12, 0.05, 0.9, 1],
+      [0.58, 0.86, 0.15, 0.09, 0.75, 0.85],
+      [0.86, 0.95, 0.10, 0.065, 0.7, 0.85],
+      [0.98, 0.98, 0.03, 0.025, 1, 1]
+    ];
+  } else if (aero === 'aprilia') {
+    // Furia V4R (RS-GP): Low sleek swept nose, sculpted ground-effect waist, dramatic sci-fi tail
+    fairingStations = [
+      [-0.99, 0.67, 0.06, 0.05, 0.9, 0.9],
+      [-0.78, 0.63, 0.21, 0.16, 0.65, 0.96],
+      [-0.48, 0.54, 0.25, 0.25, 0.62, 0.98],
+      [-0.14, 0.49, 0.22, 0.23, 0.70, 0.95],
+      [0.18, 0.43, 0.16, 0.15, 0.82, 0.88],
+      [0.38, 0.38, 0.05, 0.07, 1, 1]
+    ];
+    tankStations = [
+      [-0.40, 0.83, 0.12, 0.08, 0.75, 1],
+      [-0.10, 0.85, 0.18, 0.12, 0.65, 1],
+      [0.16, 0.80, 0.14, 0.08, 0.8, 1],
+      [0.26, 0.76, 0.07, 0.04, 1, 1]
+    ];
+    tailStations = [
+      [0.32, 0.78, 0.14, 0.05, 0.9, 1],
+      [0.56, 0.85, 0.16, 0.08, 0.75, 0.88],
+      [0.92, 0.92, 0.11, 0.055, 0.7, 0.9],
+      [1.04, 0.95, 0.04, 0.025, 1, 1]
+    ];
+  } else if (aero === 'triple') {
+    // Saetta 880 (Street-GP): Compact rounded classic nose, super slender agile waist!
+    fairingStations = [
+      [-0.90, 0.70, 0.07, 0.07, 0.92, 0.92],
+      [-0.70, 0.67, 0.19, 0.18, 0.82, 0.9],
+      [-0.44, 0.56, 0.21, 0.24, 0.78, 0.9],
+      [-0.14, 0.50, 0.19, 0.21, 0.82, 0.88],
+      [0.12, 0.43, 0.14, 0.14, 0.88, 0.85],
+      [0.28, 0.39, 0.05, 0.06, 1, 1]
+    ];
+    tankStations = [
+      [-0.36, 0.84, 0.11, 0.08, 0.8, 1],
+      [-0.12, 0.86, 0.17, 0.115, 0.72, 1],
+      [0.14, 0.80, 0.12, 0.075, 0.82, 1],
+      [0.24, 0.77, 0.06, 0.04, 1, 1]
+    ];
+    tailStations = [
+      [0.32, 0.79, 0.11, 0.045, 0.9, 1],
+      [0.54, 0.87, 0.12, 0.07, 0.8, 0.85],
+      [0.78, 0.96, 0.08, 0.05, 0.75, 0.85],
+      [0.88, 0.98, 0.025, 0.02, 1, 1]
+    ];
+  } else if (aero === 'kawasaki') {
+    // Lampo ZX10 (H2R/ZX10R): Angular razor-flat shovel nose & steep stepped superbike tail!
+    fairingStations = [
+      [-1.00, 0.66, 0.12, 0.045, 0.65, 0.98],
+      [-0.78, 0.65, 0.24, 0.17, 0.55, 0.95],
+      [-0.48, 0.57, 0.25, 0.26, 0.6, 0.96],
+      [-0.16, 0.50, 0.22, 0.24, 0.68, 0.92],
+      [0.16, 0.43, 0.17, 0.16, 0.8, 0.88],
+      [0.34, 0.39, 0.06, 0.07, 1, 1]
+    ];
+    tankStations = [
+      [-0.42, 0.85, 0.13, 0.08, 0.7, 1],
+      [-0.14, 0.88, 0.19, 0.13, 0.6, 1],
+      [0.12, 0.82, 0.14, 0.09, 0.75, 1],
+      [0.24, 0.78, 0.07, 0.04, 1, 1]
+    ];
+    tailStations = [
+      [0.30, 0.79, 0.13, 0.05, 0.85, 1],
+      [0.52, 0.90, 0.14, 0.085, 0.65, 0.85],
+      [0.86, 1.01, 0.09, 0.055, 0.65, 0.85],
+      [0.98, 1.03, 0.03, 0.025, 1, 1]
+    ];
+  } else if (aero === 'yamaha') {
+    // Azzurra M1 (YZR-M1): Smooth organic rounded nose, clean narrow laminar flank!
+    fairingStations = [
+      [-0.94, 0.70, 0.08, 0.08, 0.95, 0.95],
+      [-0.74, 0.65, 0.20, 0.18, 0.88, 0.94],
+      [-0.46, 0.56, 0.22, 0.25, 0.82, 0.94],
+      [-0.16, 0.50, 0.20, 0.22, 0.84, 0.9],
+      [0.14, 0.44, 0.15, 0.15, 0.88, 0.88],
+      [0.32, 0.39, 0.06, 0.06, 1, 1]
+    ];
+    tankStations = [
+      [-0.38, 0.84, 0.12, 0.085, 0.82, 1],
+      [-0.12, 0.86, 0.18, 0.12, 0.78, 1],
+      [0.14, 0.81, 0.13, 0.08, 0.84, 1],
+      [0.24, 0.77, 0.07, 0.04, 1, 1]
+    ];
+    tailStations = [
+      [0.34, 0.79, 0.11, 0.045, 0.9, 1],
+      [0.58, 0.86, 0.13, 0.075, 0.8, 0.85],
+      [0.86, 0.93, 0.09, 0.05, 0.78, 0.88],
+      [0.96, 0.95, 0.03, 0.02, 1, 1]
+    ];
+  } else {
+    // Bianca GP25 (Factory V4 Proto): Wide sculpted muscular shoulders + aggressive high tail
+    fairingStations = [
+      [-0.98, 0.69, 0.08, 0.06, 0.86, 0.92],
+      [-0.78, 0.65, 0.24, 0.18, 0.7, 0.95],
+      [-0.48, 0.56, 0.27, 0.27, 0.68, 0.96],
+      [-0.15, 0.51, 0.23, 0.24, 0.74, 0.94],
+      [0.16, 0.44, 0.17, 0.16, 0.84, 0.86],
+      [0.36, 0.39, 0.06, 0.08, 1, 1]
+    ];
+    tankStations = [
+      [-0.42, 0.87, 0.13, 0.09, 0.72, 1],
+      [-0.12, 0.90, 0.205, 0.145, 0.66, 1],
+      [0.14, 0.82, 0.15, 0.09, 0.8, 1],
+      [0.24, 0.77, 0.08, 0.05, 1, 1]
+    ];
+    tailStations = [
+      [0.32, 0.79, 0.13, 0.05, 0.9, 1],
+      [0.58, 0.87, 0.155, 0.09, 0.72, 0.85],
+      [0.90, 0.96, 0.11, 0.065, 0.68, 0.85],
+      [1.02, 0.99, 0.035, 0.025, 1, 1]
+    ];
+  }
+
+  body.add(new THREE.Mesh(makeLoftedShell(fairingStations, isLite ? 10 : 16), paintMat));
+  body.add(new THREE.Mesh(makeLoftedShell(tankStations, isLite ? 8 : 14), paintMat));
+  body.add(new THREE.Mesh(makeLoftedShell(tailStations, isLite ? 8 : 12), paintMat));
+
+  // Accent belly pan + racing number stripe hugging the fairing curve
+  const belly = new THREE.Mesh(
+    makeLoftedShell([
+      [-0.62, 0.36, 0.13, 0.07, 1, 0.8],
+      [-0.24, 0.32, 0.20, 0.085, 1, 0.85],
+      [0.14, 0.32, 0.15, 0.065, 1, 0.85]
+    ], 10),
+    accentMat
+  );
+  body.add(belly);
+
+  // Tank center spine accent
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.03, 0.44), accentMat);
+  spine.position.set(0, 0.995, -0.10);
+  spine.rotation.x = -0.12;
+  body.add(spine);
+
+  // Ram-air intake mouth (shape matches bike!)
   if (!isGhost) {
-    const intake = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.065, 0.10), darkMat);
-    intake.position.set(0, 0.69, -0.96);
+    const intake = aero === 'yamaha'
+      ? new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.055, 0.08, 10), carbonMat)
+      : new THREE.Mesh(new THREE.BoxGeometry(aero === 'kawasaki' ? 0.20 : 0.14, 0.055, 0.08), carbonMat);
+    if (aero === 'yamaha') intake.rotation.x = Math.PI / 2;
+    intake.position.set(0, aero === 'kawasaki' ? 0.66 : 0.70, aero === 'kawasaki' ? -0.99 : -0.94);
     body.add(intake);
   }
 
-  // Sleek integrated side fairings hugging the frame tightly (zero bulging pills!)
+  // Side accent livery decals matching each bike
   for (const sx of [-1, 1]) {
-    const sideCowl = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.56, 6, 10), paintMat);
-    sideCowl.rotation.x = Math.PI / 2 - 0.16;
-    sideCowl.scale.set(0.32, 1.0, 1.38);
-    sideCowl.position.set(sx * 0.148, 0.55, -0.25);
-    body.add(sideCowl);
-
-    // Flush racing livery stripe
-    const flash = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.095, 0.48), accentMat);
-    flash.position.set(sx * 0.194, 0.56, -0.32);
-    flash.rotation.x = -0.18;
-    body.add(flash);
-
-    // Bi-plane MotoGP front aero winglets!
-    const wingTop = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.014, 0.11), accentMat);
-    wingTop.position.set(sx * 0.22, 0.72, -0.72);
-    wingTop.rotation.z = sx * -0.16;
-    wingTop.rotation.y = sx * -0.24;
-    const wingBot = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.013, 0.09), paintMat);
-    wingBot.position.set(sx * 0.20, 0.66, -0.68);
-    wingBot.rotation.z = sx * -0.14;
-    wingBot.rotation.y = sx * -0.22;
-    body.add(wingTop, wingBot);
+    const decal = new THREE.Mesh(new THREE.BoxGeometry(0.015, aero === 'ducati' ? 0.11 : 0.075, 0.46), accentMat);
+    decal.position.set(sx * (aero === 'triple' ? 0.21 : 0.245), 0.56, -0.34);
+    decal.rotation.x = -0.22;
+    body.add(decal);
   }
 
-  // Sculpted belly pan under engine
-  const belly = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.62, 5, 10), accentMat);
-  belly.rotation.x = Math.PI / 2;
-  belly.scale.set(1.08, 1.0, 0.55);
-  belly.position.set(0, 0.30, -0.10);
-  body.add(belly);
+  // ==================== DISTINCT MOTOGP AERO WINGLET PACKAGES ====================
+  if (aero === 'ducati') {
+    // Iconic multi-element stacked box wings with endplates!
+    for (const sx of [-1, 1]) {
+      const wTop = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.014, 0.14), accentMat);
+      wTop.position.set(sx * 0.26, 0.74, -0.74);
+      wTop.rotation.y = sx * -0.18;
+      const wBot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.014, 0.12), carbonMat);
+      wBot.position.set(sx * 0.25, 0.65, -0.70);
+      wBot.rotation.y = sx * -0.18;
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.11, 0.14), paintMat);
+      plate.position.set(sx * 0.34, 0.695, -0.72);
+      body.add(wTop, wBot, plate);
+    }
+  } else if (aero === 'aprilia') {
+    // Wide swept-back full-nose bat-wing spoiler!
+    const batWing = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.016, 0.15), carbonMat);
+    batWing.position.set(0, 0.67, -0.82);
+    const tipL = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.075, 0.13), accentMat);
+    tipL.position.set(-0.34, 0.70, -0.82);
+    const tipR = tipL.clone();
+    tipR.position.x = 0.34;
+    body.add(batWing, tipL, tipR);
+  } else if (aero === 'kawasaki') {
+    // Sharp angular front chin splitter + swept-up outer winglets
+    const splitter = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.014, 0.14), carbonMat);
+    splitter.position.set(0, 0.61, -0.88);
+    body.add(splitter);
+    for (const sx of [-1, 1]) {
+      const w = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.015, 0.13), paintMat);
+      w.position.set(sx * 0.28, 0.74, -0.70);
+      w.rotation.z = sx * 0.26;
+      w.rotation.y = sx * -0.28;
+      body.add(w);
+    }
+  } else if (aero === 'yamaha') {
+    // Minimalist curved mustache integrated side wings
+    for (const sx of [-1, 1]) {
+      const must = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.013, 0.10), accentMat);
+      must.position.set(sx * 0.22, 0.71, -0.76);
+      must.rotation.z = sx * -0.28;
+      must.rotation.y = sx * -0.32;
+      body.add(must);
+    }
+  } else if (aero === 'factory') {
+    // Dual stepped swept wings
+    for (const sx of [-1, 1]) {
+      const w1 = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.015, 0.13), accentMat);
+      w1.position.set(sx * 0.27, 0.74, -0.72);
+      w1.rotation.z = sx * -0.14;
+      w1.rotation.y = sx * -0.24;
+      const w2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.014, 0.11), carbonMat);
+      w2.position.set(sx * 0.24, 0.66, -0.66);
+      w2.rotation.z = sx * -0.12;
+      w2.rotation.y = sx * -0.22;
+      body.add(w1, w2);
+    }
+  }
 
-  // Smooth sculpted fuel tank with knee recess silhouette
-  const tank = new THREE.Mesh(new THREE.SphereGeometry(0.20, 14, 10), paintMat);
-  tank.scale.set(0.95, 0.68, 1.48);
-  tank.position.set(0, 0.84, -0.06);
-  tank.rotation.x = -0.10;
-  body.add(tank);
+  // ==================== DISTINCT TAIL AERO FINS ====================
+  if (spec.tailAero === 'stego') {
+    // Rear "stegosaurus" aero fins (Ducati & Factory GP25 signature!)
+    for (const sx of [-0.075, 0, 0.075]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.09, 0.16), carbonMat);
+      fin.position.set(sx, 0.99, 0.72);
+      fin.rotation.x = -0.35;
+      body.add(fin);
+    }
+  } else if (spec.tailAero === 'legwings') {
+    // Aprilia RS-GP seat-base leg wings!
+    for (const sx of [-1, 1]) {
+      const lw = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.016, 0.26), accentMat);
+      lw.position.set(sx * 0.19, 0.74, 0.42);
+      lw.rotation.z = sx * -0.25;
+      body.add(lw);
+    }
+  } else if (spec.tailAero === 'fins') {
+    for (const sx of [-0.11, 0.11]) {
+      const tf = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.08, 0.20), accentMat);
+      tf.position.set(sx, 1.01, 0.74);
+      tf.rotation.z = sx * -1.4;
+      body.add(tf);
+    }
+  }
 
-  const tankSpine = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.38, 4, 8), accentMat);
-  tankSpine.rotation.x = Math.PI / 2 - 0.12;
-  tankSpine.position.set(0, 0.94, -0.08);
-  body.add(tankSpine);
-
-  // Low-profile race saddle pad
-  const saddle = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.24, 4, 8), tireMat);
+  // Saddle pad
+  const saddle = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.24, 4, 8), tireMat);
   saddle.rotation.x = Math.PI / 2;
-  saddle.scale.set(1.05, 1.0, 0.38);
+  saddle.scale.set(1.05, 1.0, 0.36);
   saddle.position.set(0, 0.78, 0.28);
   body.add(saddle);
 
-  // Sculpted aerodynamic racing tail cowl
-  const tailCowl = new THREE.Mesh(new THREE.ConeGeometry(0.165, 0.58, 10), paintMat);
-  tailCowl.rotation.x = Math.PI / 2 - 0.22;
-  tailCowl.scale.set(0.95, 1.0, 0.66);
-  tailCowl.position.set(0, 0.88, 0.66);
-  body.add(tailCowl);
-
   // Clear tinted racing bubble windscreen
   const screen = new THREE.Mesh(
-    new THREE.SphereGeometry(0.20, 12, 8, 0, Math.PI, 0, Math.PI * 0.55),
+    new THREE.SphereGeometry(0.205, 12, 8, 0, Math.PI, 0, Math.PI * 0.56),
     glassMat
   );
   screen.rotation.x = -0.78;
-  screen.scale.set(0.88, 1.35, 0.78);
+  screen.scale.set(aero === 'yamaha' ? 0.85 : 0.92, 1.38, 0.80);
   screen.position.set(0, 0.90, -0.58);
   body.add(screen);
 
-  // Exhaust (under-tail or MotoGP side canister!)
+  // ==================== 6 DISTINCT MOTOGP EXHAUST STYLES ====================
   const flameMat = new THREE.MeshBasicMaterial({
     color: 0x38d0ff,
     transparent: true,
@@ -351,34 +614,62 @@ export function createBikeRig(spec, options = {}) {
   });
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.58, 8), flameMat);
 
-  if (spec.exhaust === 'undertail') {
-    for (const sx of [-0.075, 0.075]) {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.03, 0.38, 8), metalMat);
-      pipe.rotation.x = Math.PI / 2 - 0.2;
-      pipe.position.set(sx, 0.79, 0.76);
+  if (spec.exhaust === 'undertail' || spec.exhaust === 'twinhigh') {
+    const gap = spec.exhaust === 'twinhigh' ? 0.105 : 0.072;
+    for (const sx of [-gap, gap]) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.029, 0.40, 8), metalMat);
+      pipe.rotation.x = Math.PI / 2 - 0.22;
+      pipe.position.set(sx, spec.exhaust === 'twinhigh' ? 0.82 : 0.78, 0.78);
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.05, 8), carbonMat);
+      tip.rotation.x = Math.PI / 2 - 0.22;
+      tip.position.set(sx, spec.exhaust === 'twinhigh' ? 0.86 : 0.82, 0.97);
+      body.add(pipe, tip);
+    }
+    flame.rotation.x = Math.PI / 2 - 0.22;
+    flame.position.set(0, 0.84, 1.24);
+  } else if (spec.exhaust === 'triple') {
+    // Iconic MV/Triumph triple stacked side-exit pipes!
+    for (let i = 0; i < 3; i++) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.021, 0.46, 8), metalMat);
+      pipe.rotation.x = Math.PI / 2 - 0.26;
+      pipe.position.set(0.225, 0.42 + i * 0.052, 0.54 - i * 0.02);
       body.add(pipe);
     }
-    flame.rotation.x = Math.PI / 2 - 0.2;
-    flame.position.set(0, 0.83, 1.18);
-  } else {
-    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.035, 0.54, 10), metalMat);
-    can.rotation.x = Math.PI / 2 - 0.3;
-    can.position.set(0.23, 0.46, 0.54);
-    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.048, 0.06, 10), darkMat);
-    tip.rotation.x = Math.PI / 2 - 0.3;
-    tip.position.set(0.23, 0.54, 0.79);
+    flame.rotation.x = Math.PI / 2 - 0.26;
+    flame.position.set(0.225, 0.52, 0.98);
+  } else if (spec.exhaust === 'megaphone') {
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.034, 0.58, 10), metalMat);
+    can.rotation.x = Math.PI / 2 - 0.32;
+    can.position.set(0.235, 0.47, 0.56);
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.062, 0.07, 10), carbonMat);
+    tip.rotation.x = Math.PI / 2 - 0.32;
+    tip.position.set(0.235, 0.56, 0.83);
     body.add(can, tip);
-    flame.rotation.x = Math.PI / 2 - 0.3;
-    flame.position.set(0.23, 0.60, 1.05);
+    flame.rotation.x = Math.PI / 2 - 0.32;
+    flame.position.set(0.235, 0.63, 1.09);
+  } else if (spec.exhaust === 'stubby') {
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.040, 0.28, 10), metalMat);
+    can.rotation.x = Math.PI / 2 - 0.16;
+    can.position.set(0.22, 0.34, 0.38);
+    body.add(can);
+    flame.rotation.x = Math.PI / 2 - 0.16;
+    flame.position.set(0.22, 0.37, 0.68);
+  } else {
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.035, 0.52, 10), metalMat);
+    can.rotation.x = Math.PI / 2 - 0.30;
+    can.position.set(0.23, 0.46, 0.54);
+    body.add(can);
+    flame.rotation.x = Math.PI / 2 - 0.30;
+    flame.position.set(0.23, 0.59, 1.02);
   }
   body.add(flame);
 
-  // Twin LED headlights + soft gradient ground headlight pool
+  // Twin LED headlights + soft gradient headlight pool
   let headBeam = null;
   if (!isGhost) {
     const hlMat = new THREE.MeshBasicMaterial({ color: 0xfff8e6 });
     for (const sx of [-0.115, 0.115]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.026, 0.03), hlMat);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.025, 0.03), hlMat);
       hl.position.set(sx, 0.72, -0.92);
       hl.rotation.z = sx * -0.9;
       body.add(hl);
@@ -408,10 +699,10 @@ export function createBikeRig(spec, options = {}) {
     }
   }
 
-  // Rear LED Brake Light Bar + additive halo
+  // Rear LED Brake Light Bar + halo
   const tailMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0xff281c });
   const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.038, 0.035), tailMat);
-  tailBar.position.set(0, 0.93, 0.89);
+  tailBar.position.set(0, aero === 'kawasaki' ? 1.00 : 0.94, aero === 'aprilia' ? 0.95 : 0.90);
   body.add(tailBar);
 
   let tailGlow = null;
@@ -426,105 +717,108 @@ export function createBikeRig(spec, options = {}) {
       })
     );
     tailGlow.scale.set(0.62, 0.42, 1);
-    tailGlow.position.set(0, 0.93, 0.95);
+    tailGlow.position.set(0, tailBar.position.y, tailBar.position.z + 0.05);
     body.add(tailGlow);
   }
 
-  // ==================== MATHEMATICALLY ALIGNED ARTICULATED MOTOGP RIDER ====================
+  // ==================== REALISTIC LEATHER-CLAD MOTOGP RIDER ====================
   const riderPivot = new THREE.Group();
   body.add(riderPivot);
 
-  const suitMat = mat(spec.suitPrimary ?? 0x1b1f26, 0.62, 0.08);
-  const suitAcc = mat(spec.suitAccent ?? spec.color, 0.45, 0.12);
-  const gloveMat = mat(0x16181e, 0.55, 0.1);
-  const helmetMat = mat(spec.helmetColor ?? spec.accent, 0.14, 0.35);
-  const visorMat = mat(spec.helmetVisor ?? 0x111824, 0.05, 0.92);
+  const suitTex = isGhost ? null : getSuitTexture(spec.suitPrimary ?? 0x1b1f26, spec.suitAccent ?? spec.color);
+  const suitMat = isGhost
+    ? mat(0x62ecff)
+    : new THREE.MeshStandardMaterial({ map: suitTex, roughness: 0.56, metalness: 0.08 });
+  const suitSolid = mat(spec.suitPrimary ?? 0x1b1f26, 0.58, 0.08);
+  const suitAcc = mat(spec.suitAccent ?? spec.color, 0.42, 0.14);
+  const gloveMat = mat(0x16181e, 0.52, 0.12);
+  const helmetMat = mat(spec.helmetColor ?? spec.accent, 0.12, 0.40);
+  const visorMat = mat(spec.helmetVisor ?? 0x111824, 0.04, 0.95);
 
-  // Shared anatomical points (aligned exact joint-to-joint!)
   const hipPt = new THREE.Vector3(0, 0.83, 0.28);
-  const shoulderPt = new THREE.Vector3(0, 1.07, -0.14);
-  const neckTopPt = new THREE.Vector3(0, 1.15, -0.24);
+  const shoulderPt = new THREE.Vector3(0, 1.05, -0.14);
+  const neckTopPt = new THREE.Vector3(0, 1.12, -0.23);
   const handLPt = new THREE.Vector3(-0.24, 0.81, -0.49);
   const handRPt = new THREE.Vector3(0.24, 0.81, -0.49);
   const pegLPt = new THREE.Vector3(-0.21, 0.43, 0.22);
   const pegRPt = new THREE.Vector3(0.21, 0.43, 0.22);
 
-  const limbGeo = new THREE.CylinderGeometry(0.056, 0.048, 1, 8);
-  const armGeo = new THREE.CylinderGeometry(0.046, 0.038, 1, 8);
+  // Muscular tapered anatomical limbs via LatheGeometry!
+  const thighGeo = makeMuscularLimb(0.082, 0.070, 0.056, 10);
+  const shinGeo = makeMuscularLimb(0.060, 0.056, 0.044, 10);
+  const uArmGeo = makeMuscularLimb(0.056, 0.050, 0.042, 10);
+  const fArmGeo = makeMuscularLimb(0.044, 0.040, 0.032, 10);
+  const torsoGeo = makeMuscularLimb(0.165, 0.148, 0.128, 12);
 
-  // Pelvis seated cleanly on the saddle
-  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 8), suitMat);
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.148, 12, 10), suitSolid);
   pelvis.scale.set(1.12, 0.72, 1.02);
   riderPivot.add(pelvis);
 
-  // Torso capsule bridging exact hip -> shoulder!
-  const torsoMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.125, 1, 10), suitMat);
-  torsoMesh.scale.set(1.15, 1.0, 0.82);
+  const torsoMesh = new THREE.Mesh(torsoGeo, suitMat);
+  torsoMesh.scale.set(1.16, 1.0, 0.80);
   riderPivot.add(torsoMesh);
 
-  // Chest racing stripe + integrated aerodynamic speed hump flush on back!
-  const hump = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.18, 5, 8), suitAcc);
+  // Sculpted leather aerodynamic speed hump (carbon-accented back spine!)
+  const hump = new THREE.Mesh(new THREE.CapsuleGeometry(0.070, 0.20, 6, 10), suitAcc);
+  hump.scale.set(0.88, 1.0, 0.82);
   riderPivot.add(hump);
 
-  // Shoulders collar & rounded shoulder armor caps
-  const collar = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), suitAcc);
-  collar.scale.set(1.25, 0.58, 0.78);
+  // Broad padded leather shoulders & racing neck roll
+  const collar = new THREE.Mesh(new THREE.SphereGeometry(0.155, 12, 8), suitAcc);
+  collar.scale.set(1.28, 0.56, 0.78);
   riderPivot.add(collar);
 
-  const shCapL = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), suitAcc);
-  const shCapR = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), suitAcc);
+  const shCapL = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), suitAcc);
+  const shCapR = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), suitAcc);
   riderPivot.add(shCapL, shCapR);
 
-  // Neck joining collar straight into helmet base!
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.062, 1, 8), suitMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.062, 1, 8), suitSolid);
   riderPivot.add(neck);
 
-  // Sculpted MotoGP Aero Helmet (compact race fit, snug on leather collar!)
+  // Aerodynamic MotoGP Helmet (compact sculpted race shell, iridium visor, chin vent & rear spoiler)
   const head = new THREE.Group();
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.124, 14, 12), helmetMat);
-  shell.scale.set(0.92, 0.94, 1.15);
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.124, 16, 12), helmetMat);
+  shell.scale.set(0.92, 0.94, 1.16);
   const chin = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), helmetMat);
-  chin.scale.set(1.04, 0.68, 1.0);
-  chin.position.set(0, -0.04, -0.058);
-  // Curved visor wrapping cleanly around front of helmet
+  chin.scale.set(1.04, 0.68, 1.02);
+  chin.position.set(0, -0.04, -0.06);
   const visor = new THREE.Mesh(
-    new THREE.SphereGeometry(0.127, 12, 8, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.28, Math.PI * 0.30),
+    new THREE.SphereGeometry(0.128, 14, 8, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.28, Math.PI * 0.30),
     visorMat
   );
   visor.rotation.y = -Math.PI / 2;
-  visor.scale.set(1.13, 0.92, 0.92);
-  // Rear aero spoiler winglet + center racing stripe on helmet
-  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.022, 0.088), suitAcc);
-  spoiler.position.set(0, 0.062, 0.132);
+  visor.scale.set(1.14, 0.92, 0.92);
+  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.022, 0.092), suitAcc);
+  spoiler.position.set(0, 0.062, 0.135);
   spoiler.rotation.x = 0.28;
-  const hStripe = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.018, 0.21), suitAcc);
+  const hStripe = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.018, 0.215), suitAcc);
   hStripe.position.set(0, 0.118, 0.02);
   head.add(shell, chin, visor, spoiler, hStripe);
   riderPivot.add(head);
 
-  // Arms: upper arm + elbow + forearm + gloved hand (always locked to handlebars!)
-  const uArmL = new THREE.Mesh(armGeo, suitMat);
-  const fArmL = new THREE.Mesh(armGeo, suitAcc);
-  const uArmR = new THREE.Mesh(armGeo, suitMat);
-  const fArmR = new THREE.Mesh(armGeo, suitAcc);
-  const elbL = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 6), suitAcc);
-  const elbR = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 6), suitAcc);
-  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 6), gloveMat);
-  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 6), gloveMat);
+  // Arms: biceps + elbow armor + forearm + gauntlet glove
+  const uArmL = new THREE.Mesh(uArmGeo, suitSolid);
+  const fArmL = new THREE.Mesh(fArmGeo, suitAcc);
+  const uArmR = new THREE.Mesh(uArmGeo, suitSolid);
+  const fArmR = new THREE.Mesh(fArmGeo, suitAcc);
+  const elbL = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), suitAcc);
+  const elbR = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), suitAcc);
+  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 8), gloveMat);
+  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 8), gloveMat);
   riderPivot.add(uArmL, fArmL, uArmR, fArmR, elbL, elbR, handL, handR);
 
-  // Legs: thigh + knee + slider puck + shin + boot (always locked from hips to pegs!)
-  const thighL = new THREE.Mesh(limbGeo, suitMat);
-  const shinL = new THREE.Mesh(limbGeo, suitMat);
-  const thighR = new THREE.Mesh(limbGeo, suitMat);
-  const shinR = new THREE.Mesh(limbGeo, suitMat);
-  const kneeL = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), suitAcc);
-  const kneeR = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), suitAcc);
-  const bootL = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.065, 0.16), gloveMat);
-  const bootR = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.065, 0.16), gloveMat);
+  // Legs: muscular thigh + knee slider puck + shin pad + racing boot
+  const thighL = new THREE.Mesh(thighGeo, suitSolid);
+  const shinL = new THREE.Mesh(shinGeo, suitSolid);
+  const thighR = new THREE.Mesh(thighGeo, suitSolid);
+  const shinR = new THREE.Mesh(shinGeo, suitSolid);
+  const kneeL = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 8), suitAcc);
+  const kneeR = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 8), suitAcc);
+  const bootL = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.10, 4, 8), gloveMat);
+  bootL.rotation.x = Math.PI / 2;
+  const bootR = bootL.clone();
   riderPivot.add(thighL, shinL, thighR, shinR, kneeL, kneeR, bootL, bootR);
 
-  // Reusable vectors for zero-GC per-frame IK updates!
   const _shL = new THREE.Vector3();
   const _shR = new THREE.Vector3();
   const _elbL = new THREE.Vector3();
@@ -537,18 +831,16 @@ export function createBikeRig(spec, options = {}) {
   const _spineDir = new THREE.Vector3();
 
   function solveRiderPose(lean = 0, speedNorm = 0) {
-    // Hang off inside of corner proportionally to lean angle
-    const hangX = Math.sin(lean) * 0.19;
-    const tuck = speedNorm * 0.11; // drop torso closer to tank at high speed!
+    const hangX = Math.sin(lean) * 0.20;
+    const tuck = speedNorm * 0.12;
 
     hipPt.set(hangX * 0.65, 0.84 - Math.abs(lean) * 0.03, 0.28 + tuck * 0.18);
     shoulderPt.set(hangX * 1.18, 1.05 - tuck - Math.abs(lean) * 0.04, -0.14 - tuck * 0.5);
-    neckTopPt.set(hangX * 1.3, shoulderPt.y + 0.072 - tuck * 0.18, shoulderPt.z - 0.092);
+    neckTopPt.set(hangX * 1.3, shoulderPt.y + 0.070 - tuck * 0.18, shoulderPt.z - 0.092);
 
     pelvis.position.copy(hipPt);
     alignLimb(torsoMesh, hipPt, shoulderPt);
 
-    // Position speed hump flush on the rider's upper back along spine direction
     _spineDir.subVectors(shoulderPt, hipPt).normalize();
     _humpPos.lerpVectors(hipPt, shoulderPt, 0.68);
     _humpPos.y += 0.11;
@@ -557,17 +849,15 @@ export function createBikeRig(spec, options = {}) {
     hump.quaternion.setFromUnitVectors(_up, _spineDir);
 
     collar.position.copy(shoulderPt);
-    _shL.set(shoulderPt.x - 0.17, shoulderPt.y - 0.015, shoulderPt.z + 0.02);
-    _shR.set(shoulderPt.x + 0.17, shoulderPt.y - 0.015, shoulderPt.z + 0.02);
+    _shL.set(shoulderPt.x - 0.175, shoulderPt.y - 0.015, shoulderPt.z + 0.02);
+    _shR.set(shoulderPt.x + 0.175, shoulderPt.y - 0.015, shoulderPt.z + 0.02);
     shCapL.position.copy(_shL);
     shCapR.position.copy(_shR);
 
-    // Neck + Helmet firmly tucked into leather shoulder collar!
     alignLimb(neck, shoulderPt, neckTopPt);
     head.position.set(neckTopPt.x, neckTopPt.y + 0.068, neckTopPt.z - 0.028);
     head.rotation.set(0.18 + speedNorm * 0.18, -lean * 0.42, -lean * 0.22);
 
-    // Arms locked from shoulders -> bent elbows -> clip-on grips!
     _elbL.set(_shL.x - 0.08 - (lean < 0 ? Math.abs(lean) * 0.07 : 0), (_shL.y + handLPt.y) * 0.5 - 0.04, (_shL.z + handLPt.z) * 0.5 + 0.04);
     _elbR.set(_shR.x + 0.08 + (lean > 0 ? Math.abs(lean) * 0.07 : 0), (_shR.y + handRPt.y) * 0.5 - 0.04, (_shR.z + handRPt.z) * 0.5 + 0.04);
     elbL.position.copy(_elbL);
@@ -579,13 +869,11 @@ export function createBikeRig(spec, options = {}) {
     alignLimb(uArmR, _shR, _elbR);
     alignLimb(fArmR, _elbR, handRPt);
 
-    // Legs locked from hips -> knee sliders (swing out on hard leans!) -> boots on footpegs!
     const kneeOutL = lean < -0.18 ? Math.min(1, (-lean - 0.18) * 1.9) : 0;
     const kneeOutR = lean > 0.18 ? Math.min(1, (lean - 0.18) * 1.9) : 0;
 
     _hipL.set(hipPt.x - 0.125, hipPt.y - 0.02, hipPt.z - 0.04);
     _hipR.set(hipPt.x + 0.125, hipPt.y - 0.02, hipPt.z - 0.04);
-
     _knL.set(-0.19 - kneeOutL * 0.24, 0.61 - kneeOutL * 0.11, -0.04 - kneeOutL * 0.04);
     _knR.set(0.19 + kneeOutR * 0.24, 0.61 - kneeOutR * 0.11, -0.04 - kneeOutR * 0.04);
 
