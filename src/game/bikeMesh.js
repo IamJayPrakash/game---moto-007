@@ -4,10 +4,103 @@ import { createContactShadowTexture, createGlowTexture } from '../world/textures
 let _shadowTex = null;
 let _tailGlowTex = null;
 let _suitTexCache = new Map();
+let _helmetTexCache = new Map();
 
 function ensureTex() {
   if (!_shadowTex) _shadowTex = createContactShadowTexture();
   if (!_tailGlowTex) _tailGlowTex = createGlowTexture('rgba(255,68,48,1)', 'rgba(255,22,12,0.42)');
+}
+
+/** Procedural factory MotoGP full-face helmet livery texture (sweeping graphics, zero blocks!) */
+function getHelmetTexture(baseHex, accentHex, visorHex) {
+  const key = `${baseHex}_${accentHex}_${visorHex}`;
+  if (_helmetTexCache.has(key)) return _helmetTexCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const bCol = '#' + baseHex.toString(16).padStart(6, '0');
+  const aCol = '#' + accentHex.toString(16).padStart(6, '0');
+
+  // Gloss base coat
+  ctx.fillStyle = bCol;
+  ctx.fillRect(0, 0, 256, 128);
+
+  // Sweeping factory MotoGP aero chevron stripes wrapping cleanly around helmet!
+  ctx.fillStyle = aCol;
+  ctx.beginPath();
+  ctx.moveTo(0, 12); ctx.lineTo(256, 12); ctx.lineTo(256, 28); ctx.lineTo(0, 28); ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(30, 88); ctx.lineTo(128, 36); ctx.lineTo(226, 88); ctx.lineTo(212, 102); ctx.lineTo(128, 56); ctx.lineTo(44, 102);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle dark carbon lower chin trim + front chin intake vents
+  ctx.fillStyle = '#14171d';
+  ctx.fillRect(0, 98, 256, 30);
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  ctx.fillRect(118, 86, 20, 4);
+  ctx.fillRect(122, 92, 12, 3);
+
+  // Metallic twin top crown pin-stripes
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.fillRect(114, 0, 4, 48);
+  ctx.fillRect(138, 0, 4, 48);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _helmetTexCache.set(key, tex);
+  return tex;
+}
+
+/** True smooth sculpted MotoGP full-face aero helmet geometry (ZERO floating boxes!) */
+function makeMotoGPHelmetGeometry() {
+  const geo = new THREE.SphereGeometry(0.132, 24, 18);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    // Narrow sporty width, slightly taller crown
+    x *= 0.90;
+    y *= 0.95;
+
+    // Elongate rear seamlessly into an aerodynamic teardrop MotoGP tail/ducktail spoiler!
+    if (z > 0) {
+      const backFactor = z / 0.132;
+      z *= 1.0 + 0.36 * Math.pow(backFactor, 1.3);
+      // Taper sides subtly toward the aero rear tail
+      x *= 1.0 - 0.24 * Math.pow(backFactor, 1.6);
+      // Sculpt crisp integrated upper ducktail lip smoothly out of the shell itself!
+      if (y > 0.015) {
+        y += 0.032 * Math.pow(backFactor, 2.2) * Math.min(1, (y - 0.015) / 0.08);
+      }
+      // Tuck rear nape cleanly in toward neck
+      if (y < -0.02) {
+        z *= 1.0 - 0.22 * Math.min(1, (-y - 0.02) / 0.09);
+      }
+    } else {
+      // Sculpt sleek pointed MotoGP chin guard curving cleanly around mouth/jaw!
+      const fwd = -z / 0.132;
+      if (y < 0.01) {
+        z *= 1.0 + 0.18 * Math.pow(fwd, 1.4);
+        x *= 1.0 - 0.14 * Math.pow(fwd, 1.5);
+      }
+      // Subtle brow ridge curve above visor
+      if (y > 0.025 && y < 0.09) {
+        z -= 0.008 * fwd;
+      }
+    }
+
+    // Flatten bottom skirt slightly so helmet nests naturally onto neck roll
+    if (y < -0.092) y = -0.092 + (y + 0.092) * 0.35;
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function getSuitTexture(primaryHex, accentHex) {
@@ -793,25 +886,34 @@ export function createBikeRig(spec, options = {}) {
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.062, 1, 8), suitSolid);
   riderPivot.add(neck);
 
-  // Aerodynamic MotoGP Helmet (compact sculpted race shell, iridium visor, chin vent & rear spoiler)
+  // True sculpted MotoGP full-face aero helmet (ZERO floating blocks — single seamless shell + flush curved iridium visor!)
   const head = new THREE.Group();
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.124, 16, 12), helmetMat);
-  shell.scale.set(0.92, 0.94, 1.16);
-  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), helmetMat);
-  chin.scale.set(1.04, 0.68, 1.02);
-  chin.position.set(0, -0.04, -0.06);
-  const visor = new THREE.Mesh(
-    new THREE.SphereGeometry(0.128, 14, 8, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.28, Math.PI * 0.30),
-    visorMat
-  );
-  visor.rotation.y = -Math.PI / 2;
-  visor.scale.set(1.14, 0.92, 0.92);
-  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.022, 0.092), suitAcc);
-  spoiler.position.set(0, 0.062, 0.135);
-  spoiler.rotation.x = 0.28;
-  const hStripe = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.018, 0.215), suitAcc);
-  hStripe.position.set(0, 0.118, 0.02);
-  head.add(shell, chin, visor, spoiler, hStripe);
+  const helmetTex = isGhost ? null : getHelmetTexture(spec.helmetColor ?? spec.accent, spec.suitAccent ?? spec.color, spec.helmetVisor ?? 0x111824);
+  const helmPaintMat = isGhost
+    ? mat(0x62ecff)
+    : new THREE.MeshStandardMaterial({ map: helmetTex, roughness: 0.12, metalness: 0.42, envMapIntensity: 1.4 });
+  const shell = new THREE.Mesh(makeMotoGPHelmetGeometry(), helmPaintMat);
+  // Flush curved dark iridium visor contoured strictly to the helmet's front (-Z) eye-port!
+  // In Three.js SphereGeometry: z = r*sin(phi)*sin(theta), so phi = 1.5*PI points STRAIGHT along -Z!
+  const visorGeo = new THREE.SphereGeometry(0.1355, 20, 12, Math.PI * 1.14, Math.PI * 0.72, Math.PI * 0.30, Math.PI * 0.25);
+  const vPos = visorGeo.attributes.position;
+  for (let i = 0; i < vPos.count; i++) {
+    let vx = vPos.getX(i) * 0.905;
+    let vy = vPos.getY(i) * 0.955;
+    let vz = vPos.getZ(i);
+    if (vz < 0) {
+      const fwd = -vz / 0.1355;
+      vz -= 0.004 * fwd;
+    }
+    vPos.setXYZ(i, vx, vy, vz);
+  }
+  visorGeo.computeVertexNormals();
+  const visor = new THREE.Mesh(visorGeo, visorMat);
+  // Smooth soft rubber bottom neck gasket hugging collar
+  const gasket = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.014, 8, 16), gloveMat);
+  gasket.rotation.x = Math.PI / 2;
+  gasket.position.set(0, -0.088, 0.0);
+  head.add(shell, visor, gasket);
   riderPivot.add(head);
 
   // Arms: biceps + elbow armor + forearm + gauntlet glove

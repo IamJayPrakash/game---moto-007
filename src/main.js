@@ -441,7 +441,7 @@ function updateCamera(dt, time) {
     camera.position.copy(tmpVec);
     camera.lookAt(tmpLook);
     camera.rotateZ(-bike.lean * 0.62); // thrilling horizon lean!
-    camera.fov += (66 + spdNorm * 14 + bike.boostActive * 7 - camera.fov) * Math.min(1, dt * 8);
+    camera.fov += (66 + spdNorm * 18 + bike.boostActive * 10 - camera.fov) * Math.min(1, dt * 8);
     camera.updateProjectionMatrix();
     return;
   }
@@ -482,7 +482,7 @@ function updateCamera(dt, time) {
   camera.lookAt(camLook);
   // Subtle MotoGP horizon tilt in chase cam!
   camera.rotateZ(-bike.lean * (isWide ? 0.14 : 0.24));
-  const targetFov = (isWide ? 60 : 62) + spdNorm * 13 + bike.boostActive * 8;
+  const targetFov = (isWide ? 60 : 62) + spdNorm * 18 + bike.boostActive * 10;
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 7);
   camera.updateProjectionMatrix();
 }

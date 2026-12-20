@@ -8,6 +8,21 @@
  */
 export const MUSIC_TRACKS = [
   {
+    id: 'apex-fury',
+    name: 'Apex Fury · Rock',
+    bpm: 140,
+    style: 'rock',
+    leadWave: 'sawtooth',
+    bassWave: 'sawtooth',
+    // Classic badass E-minor hard rock power-chord progression (E5 -> G5 -> A5 -> C5/B5)
+    progression: [
+      { pad: [82.41, 123.47, 164.81], arp: [82.41, 82.41, 82.41, 82.41], lead: [329.63, 0, 392, 0, 329.63, 493.88, 0, 392] },
+      { pad: [98.0, 146.83, 196.0], arp: [98.0, 98.0, 98.0, 98.0], lead: [392, 0, 440, 0, 493.88, 0, 392, 0] },
+      { pad: [110.0, 164.81, 220.0], arp: [110.0, 110.0, 110.0, 110.0], lead: [440, 0, 523.25, 0, 493.88, 440, 392, 0] },
+      { pad: [130.81, 196.0, 123.47], arp: [130.81, 130.81, 123.47, 123.47], lead: [523.25, 587.33, 659.25, 0, 493.88, 0, 329.63, 0] }
+    ]
+  },
+  {
     id: 'sera-dusk',
     name: 'Sera Dusk',
     bpm: 108,
@@ -174,12 +189,20 @@ export class MotoAudio {
       hornFilter.connect(this.hornGain); this.hornGain.connect(this.comp);
       this.hornOscA.start(); this.hornOscB.start();
 
-      // --- Audible, punchy Music Bus (independent mute!) ---
+      // --- Audible, punchy Music Bus (independent mute!) + Guitar Overdrive Amp Shaper ---
       this.musicGain = ctx.createGain();
-      this.musicGain.gain.value = this.musicEnabled ? 0.44 : 0;
+      this.musicGain.gain.value = this.musicEnabled ? 0.46 : 0;
+      this.guitarShaper = ctx.createWaveShaper();
+      this.guitarShaper.curve = this._makeDriveCurve(7.5);
+      this.guitarCab = ctx.createBiquadFilter();
+      this.guitarCab.type = 'lowpass';
+      this.guitarCab.frequency.value = 2400;
+      this.guitarShaper.connect(this.guitarCab);
+      this.guitarCab.connect(this.musicGain);
+
       const padFlt = ctx.createBiquadFilter();
       padFlt.type = 'lowpass'; padFlt.frequency.value = 720;
-      this.padBus = ctx.createGain(); this.padBus.gain.value = 0.28;
+      this.padBus = ctx.createGain(); this.padBus.gain.value = 0.24;
       this.padBus.connect(padFlt); padFlt.connect(this.musicGain);
       this.musicGain.connect(this.comp);
 
@@ -267,56 +290,88 @@ export class MotoAudio {
       }
     }
 
-    // Kick drum
-    if (step === 0 || step === 4) {
+    // Kick drum (+ badass heavy rock double-kick hit on Apex Fury!)
+    const isRock = track.style === 'rock';
+    if (step === 0 || step === 4 || (isRock && step === 6)) {
       const k = ctx.createOscillator();
       const kg = ctx.createGain();
       k.type = 'sine';
-      k.frequency.setValueAtTime(132, now);
-      k.frequency.exponentialRampToValueAtTime(42, now + 0.14);
-      kg.gain.setValueAtTime(0.55, now);
+      k.frequency.setValueAtTime(isRock ? 155 : 132, now);
+      k.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+      kg.gain.setValueAtTime(isRock ? 0.65 : 0.55, now);
       kg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
       k.connect(kg); kg.connect(this.musicGain);
       k.start(now); k.stop(now + 0.19);
     }
 
-    // Filtered hi-hat
-    if (step % 2 === 1) {
-      const h = ctx.createBufferSource(); h.buffer = this.noiseBuf;
-      const hf = ctx.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 6000;
-      const hg = ctx.createGain();
-      hg.gain.setValueAtTime(0.11, now);
-      hg.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
-      h.connect(hf); hf.connect(hg); hg.connect(this.musicGain);
-      h.start(now, Math.random(), 0.05);
+    // Punchy rock snare on beats 2 & 4 (steps 2 & 6)!
+    if (isRock && (step === 2 || step === 6)) {
+      const sn = ctx.createBufferSource(); sn.buffer = this.noiseBuf;
+      const sf = ctx.createBiquadFilter(); sf.type = 'bandpass'; sf.frequency.value = 1650; sf.Q.value = 0.85;
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.38, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      sn.connect(sf); sf.connect(sg); sg.connect(this.musicGain);
+      sn.start(now, Math.random(), 0.15);
     }
 
-    // Driving bass arpeggio
-    const bassFreq = chord.arp[step % chord.arp.length];
-    const b = ctx.createOscillator(); b.type = track.bassWave;
-    b.frequency.setValueAtTime(bassFreq, now);
-    const bf = ctx.createBiquadFilter(); bf.type = 'lowpass';
-    bf.frequency.setValueAtTime(track.id === 'highline' ? 920 : 620, now);
-    bf.frequency.exponentialRampToValueAtTime(190, now + 0.20);
-    const bg = ctx.createGain();
-    bg.gain.setValueAtTime(0.30, now);
-    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
-    b.connect(bf); bf.connect(bg); bg.connect(this.musicGain);
-    b.start(now); b.stop(now + 0.24);
+    // Filtered hi-hat / crash cymbal
+    if (step % 2 === 1 || (isRock && step % 2 === 0)) {
+      const h = ctx.createBufferSource(); h.buffer = this.noiseBuf;
+      const hf = ctx.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = isRock ? 4800 : 6000;
+      const hg = ctx.createGain();
+      hg.gain.setValueAtTime(isRock ? 0.13 : 0.11, now);
+      hg.gain.exponentialRampToValueAtTime(0.001, now + (isRock && step === 0 ? 0.14 : 0.045));
+      h.connect(hf); hf.connect(hg); hg.connect(this.musicGain);
+      h.start(now, Math.random(), 0.15);
+    }
 
-    // Lead melody
+    // Overdriven rock power-chord chug guitar OR driving synth bass arpeggio!
+    const bassFreq = chord.arp[step % chord.arp.length];
+    if (isRock) {
+      // Palm-muted root + fifth power chord through tube overdrive shaper!
+      const accent = step === 0 || step === 3 || step === 6;
+      const gLen = accent ? 0.22 : 0.12;
+      for (const mult of [1, 1.498, 2.0]) {
+        const gtr = ctx.createOscillator();
+        gtr.type = 'sawtooth';
+        gtr.frequency.setValueAtTime(bassFreq * mult, now);
+        const gg = ctx.createGain();
+        gg.gain.setValueAtTime(accent ? 0.22 : 0.11, now);
+        gg.gain.exponentialRampToValueAtTime(0.001, now + gLen);
+        gtr.connect(gg); gg.connect(this.guitarShaper);
+        gtr.start(now); gtr.stop(now + gLen + 0.01);
+      }
+    } else {
+      const b = ctx.createOscillator(); b.type = track.bassWave;
+      b.frequency.setValueAtTime(bassFreq, now);
+      const bf = ctx.createBiquadFilter(); bf.type = 'lowpass';
+      bf.frequency.setValueAtTime(track.id === 'highline' ? 920 : 620, now);
+      bf.frequency.exponentialRampToValueAtTime(190, now + 0.20);
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.30, now);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+      b.connect(bf); bf.connect(bg); bg.connect(this.musicGain);
+      b.start(now); b.stop(now + 0.24);
+    }
+
+    // Screaming overdrive guitar lead / dreamy synth lead!
     const leadNote = chord.lead[step];
     if (leadNote > 0) {
       const l = ctx.createOscillator(); l.type = track.leadWave;
       const octave = barCycle % 3 === 2 && track.id !== 'afterglow' ? 2.0 : 1.0;
       l.frequency.setValueAtTime(leadNote * octave, now);
-      const lf = ctx.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 2200;
       const lg = ctx.createGain();
       lg.gain.setValueAtTime(0.001, now);
-      lg.gain.linearRampToValueAtTime(0.24, now + 0.025);
-      lg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-      l.connect(lf); lf.connect(lg); lg.connect(this.musicGain);
-      l.start(now); l.stop(now + 0.36);
+      lg.gain.linearRampToValueAtTime(isRock ? 0.20 : 0.24, now + 0.02);
+      lg.gain.exponentialRampToValueAtTime(0.001, now + (isRock ? 0.26 : 0.34));
+      if (isRock) {
+        l.connect(lg); lg.connect(this.guitarShaper);
+      } else {
+        const lf = ctx.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 2200;
+        l.connect(lf); lf.connect(lg); lg.connect(this.musicGain);
+      }
+      l.start(now); l.stop(now + 0.38);
     }
 
     this.stepIndex++;

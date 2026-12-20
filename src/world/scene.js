@@ -217,9 +217,9 @@ export class WorldScene {
       uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() }
     };
     const layers = [
-      { radius: 780, base: -10, peak: 225, color: 0x3b385a, count: 160, seed: 1.3, haze: 0.58 },
-      { radius: 600, base: -25, peak: 155, color: 0x2f2a46, count: 140, seed: 4.7, haze: 0.36 },
-      { radius: 460, base: -35, peak: 98, color: 0x242134, count: 120, seed: 8.9, haze: 0.16 }
+      { radius: 780, base: -6, peak: 285, color: 0x3b3656, count: 160, seed: 1.3, haze: 0.56 },
+      { radius: 600, base: -22, peak: 195, color: 0x2f2842, count: 140, seed: 4.7, haze: 0.34 },
+      { radius: 460, base: -35, peak: 120, color: 0x221f30, count: 120, seed: 8.9, haze: 0.14 }
     ];
     const ridgeH = (a, seed) => {
       const n1 = Math.sin(a * 3.0 + seed) * 0.42;
