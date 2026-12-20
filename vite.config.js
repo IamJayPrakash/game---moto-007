@@ -9,9 +9,17 @@ export default defineConfig({
   build: {
     target: 'es2022',
     minify: 'esbuild',
+    cssMinify: 'esbuild',
     sourcemap: false,
     cssCodeSplit: false,
-    assetsInlineLimit: 8192
+    assetsInlineLimit: 4096,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'three';
+        }
+      }
+    }
   },
   server: {
     port: 5173,

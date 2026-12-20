@@ -428,10 +428,10 @@ export class WorldScene {
       map: roadTex.map,
       roughnessMap: roadTex.roughnessMap,
       bumpMap: roadTex.bumpMap,
-      bumpScale: 0.045,
-      roughness: 0.72,
-      metalness: 0.16,
-      envMapIntensity: 0.9
+      bumpScale: 0.048,
+      roughness: 0.54,
+      metalness: 0.28,
+      envMapIntensity: 1.32
     });
 
     const terrainTex = createTerrainTexture();
@@ -683,6 +683,7 @@ export class WorldScene {
     const reflectorMatrices = [];
     const lampMatrices = [];
     const lampGlowPositions = [];
+    const lampPoolMatrices = [];
     const chevronLeftMatrices = [];
     const chevronRightMatrices = [];
     const chevronPostMatrices = [];
@@ -753,6 +754,12 @@ export class WorldScene {
         dummy.updateMatrix();
         lampMatrices.push(dummy.matrix.clone());
         lampGlowPositions.push(new THREE.Vector3(lx - rx * 1.1 * side, py + 6.1, lz - rz * 1.1 * side));
+        // Soft warm amber light pool cast directly onto asphalt beneath each streetlamp!
+        dummy.position.set(px + rx * 0.6 * side, py + 0.032, pz + rz * 0.6 * side);
+        dummy.rotation.set(-Math.PI / 2, 0, heading);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        lampPoolMatrices.push(dummy.matrix.clone());
       }
 
       // Italian hillside villas grounded with exact _terrainMetrics() height!
@@ -981,12 +988,36 @@ export class WorldScene {
     );
     this.scene.add(tunMesh);
 
-    // Alpine rocks (higher-detail faceted boulders)
+    // Smooth organically sculpted mossy granite boulders (removes flat low-poly faceted look!)
+    const rockGeo = new THREE.IcosahedronGeometry(1.0, 2);
+    const rPos = rockGeo.attributes.position;
+    for (let i = 0; i < rPos.count; i++) {
+      const vx = rPos.getX(i), vy = rPos.getY(i), vz = rPos.getZ(i);
+      const n = 0.86 + 0.18 * Math.sin(vx * 3.1 + vy * 2.3) * Math.cos(vz * 2.7 + vx);
+      rPos.setXYZ(i, vx * n, vy * (n * 0.85), vz * n);
+    }
+    rockGeo.computeVertexNormals();
     makeInst(
-      new THREE.IcosahedronGeometry(1.0, 1),
-      new THREE.MeshStandardMaterial({ color: 0x676468, roughness: 0.94, flatShading: true }),
+      rockGeo,
+      new THREE.MeshStandardMaterial({ color: 0x3f403d, roughness: 0.96, metalness: 0.02 }),
       rockMatrices
     );
+
+    // Single draw-call warm streetlamp asphalt pools (GTA / Forza dusk realism at zero mobile FPS cost!)
+    if (lampPoolMatrices.length) {
+      const lpGeo = new THREE.PlaneGeometry(13.5, 13.5);
+      const lpTex = createGlowTexture('rgba(255,204,122,0.85)', 'rgba(255,142,48,0.22)');
+      this.lampPoolMat = new THREE.MeshBasicMaterial({
+        map: lpTex,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -2
+      });
+      makeInst(lpGeo, this.lampPoolMat, lampPoolMatrices);
+    }
 
     // Guardrail-aligned curve chevrons (left & right arrows always face oncoming rider!)
     if (chevronLeftMatrices.length) {
@@ -1161,6 +1192,9 @@ export class WorldScene {
 
     if (this.lampGlowMat) {
       this.lampGlowMat.opacity = Math.min(1, preset.lampGlow * 0.92);
+    }
+    if (this.lampPoolMat) {
+      this.lampPoolMat.opacity = Math.min(0.42, preset.lampGlow * 0.28);
     }
     if (this.ridgeUniforms) {
       this.ridgeUniforms.uFog.value.set(preset.fogColor);
