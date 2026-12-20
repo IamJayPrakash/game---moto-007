@@ -243,16 +243,16 @@ export const BIKES = [
     frameColor: 0x15181c,  // Gloss black double-cradle steel frame
     wheelRim: 0xd8dde4,    // Polished chrome wire rims
     forkColor: 0x1b1e24,   // Black fork lowers + rubber gaiters
-    saddleColor: 0x5c341d, // Quilted vintage tan/brown leather
-    suitPrimary: 0x3b2619, // Vintage brown leather cruiser jacket
-    suitAccent: 0xd4a442,  // Brass zip & heritage stripe
-    helmetColor: 0x1a1e24, // Retro open-face matte black dome
-    helmetVisor: 0x26211c, // Vintage amber/smoke aviator lens
+    saddleColor: 0x6b3b1e, // Quilted vintage tan/brown leather
+    suitPrimary: 0x9c683c, // Warm camel/tan heritage touring jacket (high visibility!)
+    suitAccent: 0xe8d9b8,  // Cream shoulder panels & heritage stripe
+    helmetColor: 0xf2ede0, // Retro ivory/cream open-face dome helmet
+    helmetVisor: 0x1e2228, // Dark smoked aviator goggles
     metalness: 0.46,
     roughness: 0.22,
     number: '350',
     maxSpeedKmh: 192,
-    idleRpm: 920,
+    idleRpm: 780,
     redlineRpm: 6200,
     rpmScale: 34.0,
     basePitch: 0.72,

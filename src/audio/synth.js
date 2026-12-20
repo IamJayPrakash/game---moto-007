@@ -520,62 +520,90 @@ export class MotoAudio {
     });
   }
 
-  /** Single-cylinder 4-stroke Royal Enfield combustion drum thump ("dug-dug-dug"!) */
+  /** Authentic Royal Enfield single-cylinder exhaust puff ("phut-phut-phut" / "phat-phat-phat"!) */
   _triggerThump(rpm, throttle, boostActive) {
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const load = 0.55 + throttle * 0.45 + boostActive * 0.25;
-    const revNorm = Math.min(1, Math.max(0, (rpm - 900) / 5400));
+    const load = 0.62 + throttle * 0.42 + boostActive * 0.24;
+    const revNorm = Math.min(1, Math.max(0, (rpm - 780) / 5400));
+    // Keep pulse duration strictly shorter than firing period so EVERY "phut!" stays crisp & separated!
+    const period = Math.max(0.021, 120 / Math.max(660, rpm));
+    const maxDur = period * 0.56;
 
-    // 1. Deep bass-drum / heavy-flywheel piston thump (the iconic "DUG"!)
-    const drum = ctx.createOscillator();
-    const drumGain = ctx.createGain();
-    drum.type = 'sine';
-    const fStart = 118 + revNorm * 58 + throttle * 16;
-    const fEnd = 42 + revNorm * 18;
-    const decay = Math.max(0.032, 0.092 - revNorm * 0.048);
-    drum.frequency.setValueAtTime(fStart, now);
-    drum.frequency.exponentialRampToValueAtTime(fEnd, now + decay);
-    drumGain.gain.setValueAtTime(0.001, now);
-    drumGain.gain.linearRampToValueAtTime(0.46 * load, now + 0.005);
-    drumGain.gain.exponentialRampToValueAtTime(0.001, now + decay + 0.018);
-    drum.connect(drumGain);
-    drumGain.connect(this.comp);
-    drum.start(now);
-    drum.stop(now + decay + 0.025);
-
-    // 2. Warm chesty mid-bass punch (makes it unmistakably drum-like even on laptop/phone speakers!)
-    const body = ctx.createOscillator();
-    const bodyGain = ctx.createGain();
-    body.type = 'triangle';
-    body.frequency.setValueAtTime(fStart * 1.65, now);
-    body.frequency.exponentialRampToValueAtTime(fEnd * 1.85, now + decay * 0.8);
-    bodyGain.gain.setValueAtTime(0.001, now);
-    bodyGain.gain.linearRampToValueAtTime(0.22 * load, now + 0.004);
-    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + decay * 0.85);
-    body.connect(bodyGain);
-    bodyGain.connect(this.comp);
-    body.start(now);
-    body.stop(now + decay + 0.01);
-
-    // 3. Hollow steel peashooter muffler chuff/bark
+    // 1. Snappy "PH-" / "F-" exhaust air-puff consonant burst (the real Royal Enfield signature!)
     if (this.noiseBuf) {
-      const chuff = ctx.createBufferSource();
-      chuff.buffer = this.noiseBuf;
-      const flt = ctx.createBiquadFilter();
-      flt.type = 'bandpass';
-      flt.frequency.setValueAtTime(240 + revNorm * 220 + throttle * 110, now);
-      flt.Q.value = 1.65;
-      const ng = ctx.createGain();
-      const nDur = Math.max(0.020, 0.044 - revNorm * 0.018);
-      ng.gain.setValueAtTime(0.001, now);
-      ng.gain.linearRampToValueAtTime(0.18 * load, now + 0.003);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + nDur);
-      chuff.connect(flt);
-      flt.connect(ng);
-      ng.connect(this.comp);
-      chuff.start(now, Math.random(), nDur + 0.01);
+      const puff = ctx.createBufferSource();
+      puff.buffer = this.noiseBuf;
+      const puffFlt = ctx.createBiquadFilter();
+      puffFlt.type = 'bandpass';
+      puffFlt.frequency.setValueAtTime(520 + revNorm * 280 + throttle * 160, now);
+      puffFlt.frequency.exponentialRampToValueAtTime(210 + revNorm * 100, now + Math.min(0.045, maxDur));
+      puffFlt.Q.value = 1.9;
+      const pg = ctx.createGain();
+      const pDur = Math.min(maxDur, 0.046 - revNorm * 0.018);
+      pg.gain.setValueAtTime(0.001, now);
+      pg.gain.linearRampToValueAtTime(0.46 * load, now + 0.003);
+      pg.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.016, pDur));
+      puff.connect(puffFlt);
+      puffFlt.connect(pg);
+      pg.connect(this.comp);
+      puff.start(now, Math.random() * 1.4, pDur + 0.015);
+
+      // Sharp upper valve/pipe "T!" slap (makes it unmistakably "PHUT / PHAT"!)
+      const snap = ctx.createBufferSource();
+      snap.buffer = this.noiseBuf;
+      const snapFlt = ctx.createBiquadFilter();
+      snapFlt.type = 'bandpass';
+      snapFlt.frequency.setValueAtTime(1180 + revNorm * 420, now);
+      snapFlt.Q.value = 1.6;
+      const sg = ctx.createGain();
+      const sDur = Math.min(0.016, maxDur * 0.42);
+      sg.gain.setValueAtTime(0.001, now);
+      sg.gain.linearRampToValueAtTime(0.24 * load, now + 0.002);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + sDur);
+      snap.connect(snapFlt);
+      snapFlt.connect(sg);
+      sg.connect(this.comp);
+      snap.start(now, Math.random() * 1.4, sDur + 0.01);
     }
+
+    // 2. Dry woody single-cylinder exhaust bark ("-UT" / "-AT" — sawtooth dropped fast, NOT a soft bass drum!)
+    const bark = ctx.createOscillator();
+    const barkFlt = ctx.createBiquadFilter();
+    const barkGain = ctx.createGain();
+    bark.type = 'sawtooth';
+    const bStart = 148 + revNorm * 68 + throttle * 18;
+    const bEnd = 68 + revNorm * 26;
+    const bDur = Math.min(maxDur, 0.052 - revNorm * 0.022);
+    bark.frequency.setValueAtTime(bStart, now);
+    bark.frequency.exponentialRampToValueAtTime(bEnd, now + Math.max(0.016, bDur));
+    barkFlt.type = 'lowpass';
+    barkFlt.frequency.setValueAtTime(420 + revNorm * 240 + throttle * 180, now);
+    barkFlt.frequency.exponentialRampToValueAtTime(125, now + Math.max(0.018, bDur));
+    barkFlt.Q.value = 2.8; // hollow peashooter steel pipe resonance!
+    barkGain.gain.setValueAtTime(0.001, now);
+    barkGain.gain.linearRampToValueAtTime(0.38 * load, now + 0.003);
+    barkGain.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.018, bDur + 0.006));
+    bark.connect(barkFlt);
+    barkFlt.connect(barkGain);
+    barkGain.connect(this.comp);
+    bark.start(now);
+    bark.stop(now + Math.max(0.022, bDur + 0.015));
+
+    // 3. Light chesty sub-punch so it still feels heavy through headphones/speakers
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'triangle';
+    const sSubDur = Math.min(maxDur, 0.048 - revNorm * 0.02);
+    sub.frequency.setValueAtTime(98 + revNorm * 34, now);
+    sub.frequency.exponentialRampToValueAtTime(44 + revNorm * 14, now + Math.max(0.015, sSubDur));
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.22 * load, now + 0.003);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.017, sSubDur));
+    sub.connect(subGain);
+    subGain.connect(this.comp);
+    sub.start(now);
+    sub.stop(now + Math.max(0.022, sSubDur + 0.01));
   }
 
   update({ dt = 0.016, active, rpm, throttle, speedMs, slip, boostActive, shiftCut, scrape }) {
@@ -600,25 +628,25 @@ export class MotoAudio {
       }
       this.lastThrottle = throttle;
 
-      // Subtle warm iron-barrel flywheel hum underneath (keeps zero sportbike whine!)
-      const humFreq = Math.max(28, (rpm / 60) * 0.5);
+      // Virtually silent baseline so EVERY individual "phut... phut... phut..." pops out with clear gap!
+      const humFreq = Math.max(26, (rpm / 60) * 0.5);
       this.osc1.frequency.setTargetAtTime(humFreq, now, 0.03);
       this.oscSub.frequency.setTargetAtTime(humFreq, now, 0.03);
       this.whineGain.gain.setTargetAtTime(0, now, 0.03);
-      this.screamFilter.frequency.setTargetAtTime(175 + throttle * 120, now, 0.05);
-      this.bodyFilter.frequency.setTargetAtTime(95 + (rpm / 6200) * 90, now, 0.05);
+      this.screamFilter.frequency.setTargetAtTime(140 + throttle * 90, now, 0.05);
+      this.bodyFilter.frequency.setTargetAtTime(85 + (rpm / 6200) * 75, now, 0.05);
       const cut = shiftCut ? 0.18 : 1.0;
-      this.engineBus.gain.setTargetAtTime((0.035 + throttle * 0.03) * cut, now, 0.04);
+      this.engineBus.gain.setTargetAtTime((0.010 + throttle * 0.012) * cut, now, 0.04);
 
-      // Fire one distinct drum thump every 2 crank revolutions (120 / RPM seconds!)
+      // Fire one crisp exhaust "phut / phat" pulse every 2 crank revolutions (120 / RPM seconds!)
       if (!shiftCut) {
-        const basePeriod = Math.max(0.021, 120 / Math.max(680, rpm));
+        const basePeriod = Math.max(0.021, 120 / Math.max(660, rpm));
         this.thumpTimer -= dt;
         let guard = 0;
         while (this.thumpTimer <= 0 && guard < 3) {
           this._triggerThump(rpm, throttle, boostActive);
-          // Slight authentic Bullet idle heartbeat jitter below 1800 RPM!
-          const jitter = rpm < 1800 ? 0.94 + Math.random() * 0.12 : 0.985 + Math.random() * 0.03;
+          // Authentic uneven carbureted cast-iron Bullet idle cadence below 1700 RPM!
+          const jitter = rpm < 1700 ? 0.89 + Math.random() * 0.22 : 0.98 + Math.random() * 0.04;
           this.thumpTimer += basePeriod * jitter;
           guard++;
         }
