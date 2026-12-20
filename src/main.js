@@ -12,6 +12,7 @@ import { Route } from './world/route.js';
 import { WorldScene } from './world/scene.js';
 import { createBikeRig } from './game/bikeMesh.js';
 import { BikePhysics, RivalAI } from './game/physics.js';
+import { TrafficManager } from './game/traffic.js';
 import { MotoAudio } from './audio/synth.js';
 import { HUD } from './ui/hud.js';
 
@@ -75,6 +76,10 @@ const ghostRig = createBikeRig(playerSpec, { ghost: true, lite: true });
 ghostRig.root.visible = false;
 world.scene.add(ghostRig.root);
 
+// Lightweight Traffic pool (for Traffic mode)
+const traffic = new TrafficManager(world.scene, route, 16);
+let signalTimer = 0;
+
 // Game state
 let state = 'title'; // 'title' | 'countdown' | 'playing' | 'paused' | 'finished'
 let camIndex = 0;
@@ -132,7 +137,9 @@ function startRun() {
 
   for (const r of rivals) r.reset();
   setRivalsVisible(settings.mode === 'race');
+  traffic.setVisible(settings.mode === 'traffic', 26);
   ghostRig.root.visible = settings.mode === 'time' && Boolean(bestRecord?.ghost?.length);
+  signalTimer = 0;
 
   hud.hideOverlay();
   hud.showHUD(true);
@@ -140,7 +147,7 @@ function startRun() {
   hud.syncSettings(settings, CAM_NAMES[camIndex]);
   hud.lastStage = -1;
 
-  if (settings.mode === 'free') {
+  if (settings.mode === 'free' || settings.mode === 'traffic') {
     state = 'playing';
     hud.setSignal('');
   } else {
@@ -153,6 +160,7 @@ function goHome() {
   state = 'title';
   bike.reset(26, 0);
   setRivalsVisible(false);
+  traffic.setVisible(false);
   ghostRig.root.visible = false;
   hud.showHUD(false);
   hud.setSignal('');
@@ -505,6 +513,7 @@ function loop(now) {
     const inp = readInput(rawDt);
     bike.rpm += ((inp.throttle ? playerSpec.redlineRpm * 0.72 : 1650) - bike.rpm) * Math.min(1, rawDt * 12);
     audio.update({
+      dt: rawDt,
       active: true,
       rpm: bike.rpm,
       throttle: inp.throttle,
@@ -515,6 +524,10 @@ function loop(now) {
       scrape: 0
     });
   } else if (state === 'playing') {
+    if (signalTimer > 0) {
+      signalTimer -= rawDt;
+      if (signalTimer <= 0) hud.setSignal('');
+    }
     const inp = readInput(rawDt);
     accumulator += rawDt;
     while (accumulator >= FIXED_DT) {
@@ -530,7 +543,21 @@ function loop(now) {
     if (settings.mode === 'race') {
       for (const r of rivals) r.update(rawDt, bike.s, true);
     }
-    if (settings.mode === 'race' || settings.mode === 'time') {
+    if (settings.mode === 'traffic') {
+      traffic.update(rawDt, bike, {
+        onHit: () => {
+          audio.playImpact();
+          hud.setSignal('IMPACT!');
+          signalTimer = 0.65;
+        },
+        onNearMiss: (combo, pts, oncoming) => {
+          audio.playWhoosh(0.95, oncoming);
+          hud.setSignal(`${oncoming ? 'ONCOMING' : 'NEAR MISS'} ×${combo}  +${pts}`);
+          signalTimer = 1.05;
+        }
+      });
+    }
+    if (settings.mode === 'race' || settings.mode === 'time' || settings.mode === 'traffic') {
       raceTime += rawDt;
     }
     if (settings.mode === 'time') {
@@ -561,6 +588,7 @@ function loop(now) {
     }
 
     audio.update({
+      dt: rawDt,
       active: true,
       rpm: bike.rpm,
       throttle: bike.throttleInput,
@@ -599,6 +627,9 @@ function loop(now) {
     hud.update({
       bike,
       rivals,
+      trafficCars: traffic.cars,
+      trafficScore: traffic.score,
+      trafficCombo: traffic.combo,
       settings,
       mode: settings.mode,
       raceTime,

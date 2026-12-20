@@ -20,6 +20,10 @@ export class HUD {
     this.elDiscipline = document.getElementById('discipline');
     this.elChrono = document.getElementById('chrono');
     this.elBestNote = document.getElementById('bestNote');
+    this.elTopCenter = document.getElementById('topCenter');
+    this.elTcLabel = document.getElementById('tcLabel');
+    this.elTcValue = document.getElementById('tcValue');
+    this.elTcSub = document.getElementById('tcSub');
     this.elCamTag = document.getElementById('camTag');
     this.elSoundBtn = document.getElementById('soundBtn');
     this.elMusicBtn = document.getElementById('musicBtn');
@@ -130,7 +134,7 @@ export class HUD {
     this.elTouchShift.hidden = settings.transmission !== 'manual';
   }
 
-  update({ bike, rivals, settings, mode, raceTime, bestTime, rank, fps }) {
+  update({ bike, rivals, trafficCars, trafficScore, trafficCombo, settings, mode, raceTime, bestTime, rank, fps }) {
     // Stage & progress
     const stIdx = this.route.stageIndexAt(bike.s);
     const st = STAGES[stIdx];
@@ -155,11 +159,35 @@ export class HUD {
     if (mode === 'race') this.elRank.textContent = String(rank);
 
     const timed = mode === 'race' || mode === 'time';
-    this.elTimer.hidden = !timed;
-    if (timed) {
-      this.elDiscipline.textContent = mode === 'race' ? 'Road Race' : 'Time Trial';
+    this.elTimer.hidden = mode !== 'race';
+    if (mode === 'race') {
+      this.elDiscipline.textContent = 'Road Race';
       this.elChrono.textContent = formatTime(raceTime);
       this.elBestNote.textContent = bestTime ? `PB ${formatTime(bestTime)}` : '';
+    }
+
+    // Prominent Top-Center pill for Time Trial (impossible to miss!) & Traffic Mode!
+    if (mode === 'time') {
+      this.elTopCenter.hidden = false;
+      this.elTcLabel.textContent = 'TIME TRIAL';
+      this.elTcValue.textContent = formatTime(raceTime);
+      if (bestTime) {
+        const expected = (bike.s / this.route.length) * bestTime;
+        const delta = raceTime - expected;
+        this.elTcSub.textContent = `PB ${formatTime(bestTime)}  (${delta <= 0 ? '' : '+'}${delta.toFixed(2)}s)`;
+        this.elTcSub.style.color = delta <= 0 ? '#5be88c' : '#ff8575';
+      } else {
+        this.elTcSub.textContent = 'TARGET 03:00.000';
+        this.elTcSub.style.color = '#f4a34c';
+      }
+    } else if (mode === 'traffic') {
+      this.elTopCenter.hidden = false;
+      this.elTcLabel.textContent = trafficCombo > 1 ? `NEAR MISS ×${trafficCombo}` : 'TRAFFIC SCORE';
+      this.elTcValue.textContent = trafficScore.toLocaleString();
+      this.elTcSub.textContent = formatTime(raceTime);
+      this.elTcSub.style.color = trafficCombo > 1 ? '#38d0ff' : 'rgba(232,236,242,0.72)';
+    } else {
+      this.elTopCenter.hidden = true;
     }
 
     // Instruments
@@ -189,11 +217,11 @@ export class HUD {
     this.elFps.textContent = `${Math.round(fps)} FPS`;
 
     // Minimap
-    this._drawMiniMap(bike, rivals, mode);
+    this._drawMiniMap(bike, rivals, trafficCars, mode);
     if (this.mapOpen) this._drawFullMap(bike, rivals, mode);
   }
 
-  _drawMiniMap(bike, rivals, mode) {
+  _drawMiniMap(bike, rivals, trafficCars, mode) {
     const ctx = this.mapCtx;
     const w = this.mapCanvas.width;
     const h = this.mapCanvas.height;
@@ -246,6 +274,18 @@ export class HUD {
         const [rx, ry] = project(r.worldX, r.worldZ);
         ctx.beginPath();
         ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Traffic vehicles (red/white for oncoming vs amber for cruising)
+    if (mode === 'traffic' && trafficCars) {
+      for (const c of trafficCars) {
+        if (!c.mesh.visible || Math.abs(c.s - bike.s) > 540) continue;
+        const [tx, ty] = project(c.mesh.position.x, c.mesh.position.z);
+        ctx.fillStyle = c.oncoming ? '#ff6454' : '#e8edf2';
+        ctx.beginPath();
+        ctx.arc(tx, ty, 3.8, 0, Math.PI * 2);
         ctx.fill();
       }
     }

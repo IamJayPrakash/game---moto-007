@@ -50,7 +50,7 @@ export function createBikeRig(spec, options = {}) {
       ? new THREE.MeshBasicMaterial({ color: 0x62ecff, transparent: true, opacity: 0.3 })
       : new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m, ...extra });
 
-  const paintMat = mat(spec.color, spec.roughness ?? 0.22, spec.metalness ?? 0.45);
+  const paintMat = mat(spec.color, spec.roughness ?? 0.18, spec.metalness ?? 0.38);
   const accentMat = mat(spec.accent, 0.24, 0.28);
   const frameMat = mat(spec.frameColor ?? 0x262c34, 0.38, 0.78);
   const darkMat = mat(0x16191f, 0.72, 0.16);
@@ -493,11 +493,13 @@ export function createBikeRig(spec, options = {}) {
   );
   visor.rotation.y = -Math.PI / 2;
   visor.scale.set(1.13, 0.92, 0.92);
-  // Rear aero spoiler winglet on helmet
+  // Rear aero spoiler winglet + center racing stripe on helmet
   const spoiler = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.022, 0.088), suitAcc);
   spoiler.position.set(0, 0.062, 0.132);
   spoiler.rotation.x = 0.28;
-  head.add(shell, chin, visor, spoiler);
+  const hStripe = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.018, 0.21), suitAcc);
+  hStripe.position.set(0, 0.118, 0.02);
+  head.add(shell, chin, visor, spoiler, hStripe);
   riderPivot.add(head);
 
   // Arms: upper arm + elbow + forearm + gloved hand (always locked to handlebars!)
