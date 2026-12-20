@@ -8,6 +8,45 @@
  */
 export const MUSIC_TRACKS = [
   {
+    id: 'highway-anthem',
+    name: 'Highway Anthem · Rock',
+    bpm: 112,
+    style: 'arena_rock',
+    leadWave: 'sawtooth',
+    bassWave: 'triangle',
+    // Classic strutting A-major highway rock anthem (A5 -> G5 -> D5 -> E5, ~112 BPM!)
+    progression: [
+      {
+        root: 55.0, // A1 bass
+        gtrRoot: 110.0, // A2 guitar power chord
+        pad: [110.0, 164.81, 220.0],
+        lead: [440.0, 0, 554.37, 0, 659.25, 0, 554.37, 440.0],
+        bend: [false, false, true, false, true, false, false, false]
+      },
+      {
+        root: 49.0, // G1 bass
+        gtrRoot: 98.0, // G2 guitar power chord
+        pad: [98.0, 146.83, 196.0],
+        lead: [392.0, 0, 493.88, 0, 587.33, 0, 493.88, 0],
+        bend: [false, false, false, false, true, false, false, false]
+      },
+      {
+        root: 73.42, // D2 bass
+        gtrRoot: 146.83, // D3 guitar power chord
+        pad: [146.83, 220.0, 293.66],
+        lead: [587.33, 0, 659.25, 0, 739.99, 0, 659.25, 587.33],
+        bend: [false, false, false, false, true, false, false, false]
+      },
+      {
+        root: 82.41, // E2 bass
+        gtrRoot: 164.81, // E3 guitar power chord
+        pad: [164.81, 246.94, 329.63],
+        lead: [659.25, 0, 587.33, 0, 493.88, 554.37, 659.25, 0],
+        bend: [true, false, false, false, false, false, true, false]
+      }
+    ]
+  },
+  {
     id: 'apex-fury',
     name: 'Apex Fury · Rock',
     bpm: 140,
@@ -388,6 +427,140 @@ export class MotoAudio {
       for (let i = 0; i < this.padOscs.length; i++) {
         this.padOscs[i].frequency.setTargetAtTime(chord.pad[i % chord.pad.length], now, 0.22);
       }
+    }
+
+    // ==================== CLASSIC ARENA / HIGHWAY ROCK BAND (Drums + Guitars + Bass!) ====================
+    if (track.style === 'arena_rock') {
+      const barNum = Math.floor(this.stepIndex / 8);
+      const isIntro = barNum < 2; // Crisp guitar-forward intro before full kit slams in!
+      const isPhraseStart = bar === 0 && step === 0;
+
+      // 1. Acoustic-style punchy Rock Kick (1 & 3 + syncopated upbeat push on 7!)
+      if (!isIntro && (step === 0 || step === 4 || (bar % 2 === 1 && step === 7))) {
+        const k = ctx.createOscillator();
+        const kg = ctx.createGain();
+        k.type = 'sine';
+        k.frequency.setValueAtTime(172, now);
+        k.frequency.exponentialRampToValueAtTime(42, now + 0.13);
+        kg.gain.setValueAtTime(0.001, now);
+        kg.gain.linearRampToValueAtTime(0.76, now + 0.004);
+        kg.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+        k.connect(kg); kg.connect(this.musicGain);
+        k.start(now); k.stop(now + 0.20);
+        // Subtle drum-beater attack click
+        const clk = ctx.createBufferSource(); clk.buffer = this.noiseBuf;
+        const cf = ctx.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 1850; cf.Q.value = 1.6;
+        const cg = ctx.createGain(); cg.gain.setValueAtTime(0.16, now); cg.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+        clk.connect(cf); cf.connect(cg); cg.connect(this.musicGain);
+        clk.start(now, Math.random() * 1.2, 0.03);
+      } else if (isIntro && step === 0) {
+        // Gentle intro pulse kick
+        const k = ctx.createOscillator(); const kg = ctx.createGain();
+        k.type = 'sine'; k.frequency.setValueAtTime(140, now); k.frequency.exponentialRampToValueAtTime(46, now + 0.14);
+        kg.gain.setValueAtTime(0.45, now); kg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        k.connect(kg); kg.connect(this.musicGain); k.start(now); k.stop(now + 0.19);
+      }
+
+      // 2. Big Gated Arena Rock Snare (beats 2 & 4 = steps 2 & 6!)
+      if (!isIntro && (step === 2 || step === 6)) {
+        // Snare drum body shell tone
+        const sb = ctx.createOscillator(); const sbg = ctx.createGain();
+        sb.type = 'triangle';
+        sb.frequency.setValueAtTime(205, now); sb.frequency.exponentialRampToValueAtTime(118, now + 0.09);
+        sbg.gain.setValueAtTime(0.32, now); sbg.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        sb.connect(sbg); sbg.connect(this.musicGain); sb.start(now); sb.stop(now + 0.12);
+        // Snappy snare-wires crack
+        const sn = ctx.createBufferSource(); sn.buffer = this.noiseBuf;
+        const sf = ctx.createBiquadFilter(); sf.type = 'bandpass'; sf.frequency.value = 1750; sf.Q.value = 0.72;
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.52, now);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+        sn.connect(sf); sf.connect(sg); sg.connect(this.musicGain);
+        sn.start(now, Math.random() * 1.1, 0.21);
+      }
+
+      // 3. Sparkling Crash Cymbal (on chord phrase starts & big drop!) + driving Ride/Hi-hat!
+      if ((isPhraseStart && !isIntro) || (barNum === 2 && step === 0)) {
+        const cr = ctx.createBufferSource(); cr.buffer = this.noiseBuf;
+        const crf = ctx.createBiquadFilter(); crf.type = 'highpass'; crf.frequency.value = 3400;
+        const crg = ctx.createGain();
+        crg.gain.setValueAtTime(0.24, now);
+        crg.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
+        cr.connect(crf); crf.connect(crg); crg.connect(this.musicGain);
+        cr.start(now, Math.random() * 0.5, 0.96);
+      }
+      if (!isIntro) {
+        const hh = ctx.createBufferSource(); hh.buffer = this.noiseBuf;
+        const hhf = ctx.createBiquadFilter(); hhf.type = 'highpass'; hhf.frequency.value = step % 2 === 0 ? 5200 : 6600;
+        const hhg = ctx.createGain();
+        hhg.gain.setValueAtTime(step % 2 === 0 ? 0.13 : 0.08, now);
+        hhg.gain.exponentialRampToValueAtTime(0.001, now + (step % 2 === 0 ? 0.08 : 0.042));
+        hh.connect(hhf); hhf.connect(hhg); hhg.connect(this.musicGain);
+        hh.start(now, Math.random() * 1.2, 0.09);
+      }
+
+      // 4. Driving Eighth-Note Electric Bass Guitar locked to the drum groove!
+      const b = ctx.createOscillator(); b.type = 'triangle';
+      const bFreq = step === 7 && bar === 3 ? chord.root * 1.122 : chord.root;
+      b.frequency.setValueAtTime(bFreq, now);
+      const b2 = ctx.createOscillator(); b2.type = 'sawtooth';
+      b2.frequency.setValueAtTime(bFreq, now);
+      const bf = ctx.createBiquadFilter(); bf.type = 'lowpass'; bf.frequency.value = 320;
+      const bg = ctx.createGain();
+      const bAccent = step === 0 || step === 4;
+      bg.gain.setValueAtTime(isIntro ? (bAccent ? 0.24 : 0.10) : (bAccent ? 0.34 : 0.21), now);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + eighth * 0.95);
+      b.connect(bf); b2.connect(bf); bf.connect(bg); bg.connect(this.musicGain);
+      b.start(now); b2.start(now); b.stop(now + eighth); b2.stop(now + eighth);
+
+      // 5. Strummed Crunchy Rhythm Electric Guitar Power Chords (4ms real pick-strum offset!)
+      const isBigStrum = step === 0 || step === 4;
+      const isMuteChug = step === 2 || step === 3 || step === 6;
+      if (isBigStrum || (!isIntro && isMuteChug)) {
+        const len = isBigStrum ? eighth * 3.2 : 0.13;
+        const vol = isBigStrum ? 0.22 : 0.10;
+        const ratios = [1.0, 1.498, 2.0]; // root + 5th + octave power chord!
+        ratios.forEach((mult, sIdx) => {
+          const t0 = now + sIdx * 0.0045;
+          const gtr = ctx.createOscillator();
+          gtr.type = 'sawtooth';
+          gtr.detune.value = (sIdx - 1) * 5; // subtle double-tracked rock guitar width!
+          gtr.frequency.setValueAtTime(chord.gtrRoot * mult, t0);
+          const gg = ctx.createGain();
+          gg.gain.setValueAtTime(0.001, t0);
+          gg.gain.linearRampToValueAtTime(vol, t0 + 0.007);
+          gg.gain.exponentialRampToValueAtTime(0.001, t0 + len);
+          gtr.connect(gg); gg.connect(this.guitarShaper);
+          gtr.start(t0); gtr.stop(t0 + len + 0.02);
+        });
+      }
+
+      // 6. Soaring Bluesy Pentatonic Lead Guitar with smooth string bends!
+      const leadNote = chord.lead[step];
+      if (leadNote > 0 && (barNum >= 1 || step % 2 === 0)) {
+        const shouldBend = chord.bend?.[step];
+        const oct = barCycle % 2 === 1 && !isIntro ? 1.0 : 1.0;
+        const l1 = ctx.createOscillator(); l1.type = 'sawtooth';
+        const l2 = ctx.createOscillator(); l2.type = 'triangle';
+        const startF = shouldBend ? leadNote * oct * 0.944 : leadNote * oct; // half-step guitar bend up!
+        l1.frequency.setValueAtTime(startF, now);
+        l2.frequency.setValueAtTime(startF, now);
+        if (shouldBend) {
+          l1.frequency.exponentialRampToValueAtTime(leadNote * oct, now + 0.09);
+          l2.frequency.exponentialRampToValueAtTime(leadNote * oct, now + 0.09);
+        }
+        l1.detune.value = 4;
+        const lDur = step === 0 || step === 4 ? eighth * 1.9 : eighth * 1.1;
+        const lg = ctx.createGain();
+        lg.gain.setValueAtTime(0.001, now);
+        lg.gain.linearRampToValueAtTime(isIntro ? 0.14 : 0.19, now + 0.015);
+        lg.gain.exponentialRampToValueAtTime(0.001, now + lDur);
+        l1.connect(lg); l2.connect(lg); lg.connect(this.guitarShaper);
+        l1.start(now); l2.start(now); l1.stop(now + lDur + 0.02); l2.stop(now + lDur + 0.02);
+      }
+
+      this.stepIndex++;
+      return;
     }
 
     // Kick drum (+ badass heavy rock double-kick hit on Apex Fury!)
