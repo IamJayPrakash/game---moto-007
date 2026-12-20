@@ -129,14 +129,14 @@ export function createBikeRig(spec, options = {}) {
       ? new THREE.MeshBasicMaterial({ color: 0x62ecff, transparent: true, opacity: 0.3 })
       : new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m, ...extra });
 
-  const paintMat = mat(spec.color, spec.roughness ?? 0.16, spec.metalness ?? 0.42);
-  const accentMat = mat(spec.accent, 0.22, 0.30);
-  const carbonMat = mat(0x161920, 0.38, 0.55);
-  const frameMat = mat(spec.frameColor ?? 0x262d36, 0.36, 0.78);
-  const forkMat = mat(spec.forkColor ?? 0xe6ad4c, 0.20, 0.90);
+  const paintMat = mat(spec.color, spec.roughness ?? 0.14, spec.metalness ?? 0.56, { envMapIntensity: 1.35 });
+  const accentMat = mat(spec.accent, 0.18, 0.36, { envMapIntensity: 1.2 });
+  const carbonMat = mat(0x161920, 0.32, 0.62, { envMapIntensity: 1.15 });
+  const frameMat = mat(spec.frameColor ?? 0x262d36, 0.30, 0.85, { envMapIntensity: 1.25 });
+  const forkMat = mat(spec.forkColor ?? 0xe6ad4c, 0.18, 0.92, { envMapIntensity: 1.35 });
   const tireMat = mat(0x131519, 0.90, 0.04);
-  const rimMat = mat(spec.wheelRim ?? spec.color, 0.20, 0.68);
-  const metalMat = mat(0xc8d0da, 0.26, 0.90);
+  const rimMat = mat(spec.wheelRim ?? spec.color, 0.18, 0.72, { envMapIntensity: 1.2 });
+  const metalMat = mat(0xc8d0da, 0.22, 0.92, { envMapIntensity: 1.35 });
   const glassMat = isGhost
     ? mat(0x62ecff)
     : new THREE.MeshStandardMaterial({
@@ -706,6 +706,7 @@ export function createBikeRig(spec, options = {}) {
   body.add(tailBar);
 
   let tailGlow = null;
+  let tailPool = null;
   if (!isGhost) {
     tailGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -719,6 +720,23 @@ export function createBikeRig(spec, options = {}) {
     tailGlow.scale.set(0.62, 0.42, 1);
     tailGlow.position.set(0, tailBar.position.y, tailBar.position.z + 0.05);
     body.add(tailGlow);
+
+    // Iconic red twilight brake reflection pool on the asphalt behind the rear tire!
+    tailPool = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.6, 3.8),
+      new THREE.MeshBasicMaterial({
+        map: _tailGlowTex,
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -5
+      })
+    );
+    tailPool.rotation.x = -Math.PI / 2;
+    tailPool.position.set(0, 0.04, 1.9);
+    body.add(tailPool);
   }
 
   // ==================== REALISTIC LEATHER-CLAD MOTOGP RIDER ====================
@@ -733,7 +751,7 @@ export function createBikeRig(spec, options = {}) {
   const suitAcc = mat(spec.suitAccent ?? spec.color, 0.42, 0.14);
   const gloveMat = mat(0x16181e, 0.52, 0.12);
   const helmetMat = mat(spec.helmetColor ?? spec.accent, 0.12, 0.40);
-  const visorMat = mat(spec.helmetVisor ?? 0x111824, 0.04, 0.95);
+  const visorMat = mat(spec.helmetVisor ?? 0x111824, 0.03, 0.96, { envMapIntensity: 1.5 });
 
   const hipPt = new THREE.Vector3(0, 0.83, 0.28);
   const shoulderPt = new THREE.Vector3(0, 1.05, -0.14);
@@ -924,6 +942,10 @@ export function createBikeRig(spec, options = {}) {
         tailGlow.material.opacity = 0.36 + brake * 0.64;
         tailGlow.scale.set(0.55 + brake * 0.65, 0.38 + brake * 0.42, 1);
         tailMat.color.setHex(brake > 0.15 ? 0xff4532 : 0xcc1f18);
+        if (tailPool) {
+          tailPool.material.opacity = 0.18 + brake * 0.52;
+          tailPool.scale.set(0.85 + brake * 0.65, 0.85 + brake * 0.7, 1);
+        }
       }
       const flameStrength = Math.max(boost, pop);
       if (flameStrength > 0.04 && !isGhost) {

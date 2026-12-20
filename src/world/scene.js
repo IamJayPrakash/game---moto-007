@@ -41,8 +41,48 @@ export class WorldScene {
     this._initSkidPool();
     this._initParticlePool();
 
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envRT = null;
+
     this.applySky(settings.sky);
     this.applyQuality(settings.quality);
+  }
+
+  /** Bake our exact twilight sky dome into a lightweight IBL envMap (Strada / Forza Horizon secret!) */
+  _bakeEnvironment(preset) {
+    const envScene = new THREE.Scene();
+    const skyGeo = new THREE.SphereGeometry(20, 16, 12);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        uTop: { value: new THREE.Color(preset.top) },
+        uMid: { value: new THREE.Color(preset.mid) },
+        uHorizon: { value: new THREE.Color(preset.horizon) },
+        uGround: { value: new THREE.Color(preset.ground) },
+        uSunColor: { value: new THREE.Color(preset.sunColor) },
+        uSunDir: { value: new THREE.Vector3(...preset.sunDir).normalize() }
+      },
+      vertexShader: /* glsl */ `varying vec3 vD; void main(){ vD=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uTop,uMid,uHorizon,uGround,uSunColor,uSunDir;
+        varying vec3 vD;
+        void main(){
+          float h = vD.y;
+          vec3 col = h >= 0.0
+            ? mix(mix(uHorizon, uMid, smoothstep(0.0,0.28,h)), uTop, smoothstep(0.22,0.85,h))
+            : mix(uHorizon*0.55, uGround, smoothstep(0.0,-0.4,h));
+          float sd = max(dot(vD, uSunDir), 0.0);
+          col += uSunColor * (pow(sd, 6.0)*0.6 + pow(sd, 32.0)*1.3);
+          gl_FragColor = vec4(col * 1.15, 1.0);
+        }
+      `
+    });
+    envScene.add(new THREE.Mesh(skyGeo, skyMat));
+    if (this.envRT) this.envRT.dispose();
+    this.envRT = this.pmrem.fromScene(envScene, 0.03);
+    this.scene.environment = this.envRT.texture;
+    skyGeo.dispose();
+    skyMat.dispose();
   }
 
   _initLights() {
@@ -166,13 +206,18 @@ export class WorldScene {
     this.scene.add(this.sky);
   }
 
-  // Multi-layered smooth organic alpine mountain silhouette rings
+  // Multi-layered atmospheric alpine mountain ridges with aerial sunset haze!
   _initMountains() {
     this.mountainGroup = new THREE.Group();
+    this.ridgeUniforms = {
+      uFog: { value: new THREE.Color(SKY_PRESETS.dusk.fogColor) },
+      uRim: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
+      uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() }
+    };
     const layers = [
-      { radius: 780, base: -10, peak: 225, color: 0x3b3857, count: 160, seed: 1.3 },
-      { radius: 600, base: -25, peak: 155, color: 0x2e2a42, count: 140, seed: 4.7 },
-      { radius: 460, base: -35, peak: 98, color: 0x252233, count: 120, seed: 8.9 }
+      { radius: 780, base: -10, peak: 225, color: 0x3b385a, count: 160, seed: 1.3, haze: 0.58 },
+      { radius: 600, base: -25, peak: 155, color: 0x2f2a46, count: 140, seed: 4.7, haze: 0.36 },
+      { radius: 460, base: -35, peak: 98, color: 0x242134, count: 120, seed: 8.9, haze: 0.16 }
     ];
     const ridgeH = (a, seed) => {
       const n1 = Math.sin(a * 3.0 + seed) * 0.42;
@@ -185,6 +230,7 @@ export class WorldScene {
     };
     for (const l of layers) {
       const pos = [];
+      const ridgeT = [];
       for (let i = 0; i < l.count; i++) {
         const a0 = (i / l.count) * Math.PI * 2;
         const a1 = ((i + 1) / l.count) * Math.PI * 2;
@@ -193,12 +239,45 @@ export class WorldScene {
         const x0 = Math.cos(a0) * l.radius, z0 = Math.sin(a0) * l.radius;
         const x1 = Math.cos(a1) * l.radius, z1 = Math.sin(a1) * l.radius;
         pos.push(x0, l.base - 140, z0, x1, l.base - 140, z1, x0, h0, z0);
+        ridgeT.push(0, 0, 1);
         pos.push(x1, l.base - 140, z1, x1, h1, z1, x0, h0, z0);
+        ridgeT.push(0, 1, 1);
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.computeVertexNormals();
-      const mat = new THREE.MeshBasicMaterial({ color: l.color, fog: true });
+      geo.setAttribute('aTop', new THREE.Float32BufferAttribute(ridgeT, 1));
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uBase: { value: new THREE.Color(l.color) },
+          uHaze: { value: l.haze },
+          uFog: this.ridgeUniforms.uFog,
+          uRim: this.ridgeUniforms.uRim,
+          uSunDir: this.ridgeUniforms.uSunDir
+        },
+        vertexShader: /* glsl */ `
+          attribute float aTop;
+          varying float vTop;
+          varying vec3 vDir;
+          void main(){
+            vTop = aTop;
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uBase, uFog, uRim, uSunDir;
+          uniform float uHaze;
+          varying float vTop;
+          varying vec3 vDir;
+          void main(){
+            float sunProx = pow(max(dot(vDir, uSunDir), 0.0), 4.0);
+            vec3 col = mix(uBase * 0.72, mix(uBase, uFog, uHaze), smoothstep(0.0, 0.85, vTop));
+            // Subtle warm sunset glow kissing ridge peaks near the sun!
+            col += uRim * pow(vTop, 5.0) * (0.14 + sunProx * 0.42);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `
+      });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.frustumCulled = false;
       this.mountainGroup.add(mesh);
@@ -210,8 +289,9 @@ export class WorldScene {
     const startPt = this.route.sample(0);
     const endPt = this.route.sample(this.route.length);
 
-    // Alpine lake Lago di Sera near start
-    const lakeGeo = new THREE.CircleGeometry(620, 32);
+    // Alpine lake Lago di Sera — nestled safely BELOW & BESIDE the right scenic valley overlook!
+    // (Never intersects or submerges the descending mountain-pass road.)
+    const lakeGeo = new THREE.CircleGeometry(210, 32);
     lakeGeo.rotateX(-Math.PI / 2);
     const lakeMat = new THREE.MeshStandardMaterial({
       color: 0x1c3a52,
@@ -219,10 +299,10 @@ export class WorldScene {
       metalness: 0.65
     });
     const lake = new THREE.Mesh(lakeGeo, lakeMat);
-    lake.position.set(startPt.x - 190, this.route.lakeY, startPt.z - 520);
+    lake.position.set(startPt.x + 245, startPt.y - 34, startPt.z - 220);
     this.scene.add(lake);
 
-    // Coastal sea near finish (Costa d'Oro / Punta Stella)
+    // Coastal sea near finish (Costa d'Oro / Punta Stella — strictly below sea-level road!)
     const seaGeo = new THREE.PlaneGeometry(5200, 5200);
     seaGeo.rotateX(-Math.PI / 2);
     const seaMat = new THREE.MeshStandardMaterial({
@@ -231,7 +311,7 @@ export class WorldScene {
       metalness: 0.7
     });
     const sea = new THREE.Mesh(seaGeo, seaMat);
-    sea.position.set(endPt.x, this.route.seaY, endPt.z - 1200);
+    sea.position.set(endPt.x, this.route.seaY - 2.0, endPt.z - 1200);
     this.scene.add(sea);
 
     // Iconic Punta Stella Lighthouse at the finish
@@ -288,22 +368,27 @@ export class WorldScene {
     this.roadMat = new THREE.MeshStandardMaterial({
       map: roadTex.map,
       roughnessMap: roadTex.roughnessMap,
-      roughness: 0.82,
-      metalness: 0.08
+      bumpMap: roadTex.bumpMap,
+      bumpScale: 0.045,
+      roughness: 0.72,
+      metalness: 0.16,
+      envMapIntensity: 0.9
     });
 
     const terrainTex = createTerrainTexture();
     this.terrainMat = new THREE.MeshStandardMaterial({
       map: terrainTex,
       vertexColors: true,
-      roughness: 0.96,
-      metalness: 0.02
+      roughness: 0.94,
+      metalness: 0.03,
+      envMapIntensity: 0.55
     });
 
     this.railMat = new THREE.MeshStandardMaterial({
-      color: 0xc2c8d0,
-      roughness: 0.42,
-      metalness: 0.58,
+      color: 0xd0d6de,
+      roughness: 0.34,
+      metalness: 0.72,
+      envMapIntensity: 1.15,
       side: THREE.DoubleSide // Fixes back-face culling on RIGHT guardrail!
     });
 
@@ -789,18 +874,32 @@ export class WorldScene {
       this.scene.add(bPts);
     }
 
-    // 3-tier organic Alpine Pines
-    makeInst(new THREE.ConeGeometry(2.8, 3.6, 7), new THREE.MeshStandardMaterial({ color: 0x1f3626, roughness: 0.94 }), pineBotMatrices);
-    makeInst(new THREE.ConeGeometry(2.5, 3.4, 7), new THREE.MeshStandardMaterial({ color: 0x26422e, roughness: 0.92 }), pineMidMatrices);
-    makeInst(new THREE.ConeGeometry(2.2, 3.2, 7), new THREE.MeshStandardMaterial({ color: 0x315238, roughness: 0.90 }), pineTopMatrices);
+    // 3-tier organic Alpine Pines with subtle per-instance color variation (0 extra draw calls!)
+    const tintTree = (mesh, hexBase, spread = 0.2) => {
+      const c = new THREE.Color();
+      for (let i = 0; i < mesh.count; i++) {
+        c.setHex(hexBase);
+        const s = 0.86 + seeded(i * 4.71 + hexBase) * spread;
+        c.multiplyScalar(s);
+        mesh.setColorAt(i, c);
+      }
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    };
+    tintTree(makeInst(new THREE.ConeGeometry(2.8, 3.6, 7), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }), pineBotMatrices), 0x243f2c, 0.28);
+    tintTree(makeInst(new THREE.ConeGeometry(2.5, 3.4, 7), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.90 }), pineMidMatrices), 0x2e4e34, 0.28);
+    tintTree(makeInst(new THREE.ConeGeometry(2.2, 3.2, 7), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }), pineTopMatrices), 0x3b6040, 0.28);
     makeInst(new THREE.CylinderGeometry(0.24, 0.40, 2.4, 5), new THREE.MeshStandardMaterial({ color: 0x3e2d22, roughness: 0.95 }), pineTrunkMatrices);
 
-    // Organic Mediterranean Cypresses (smooth spindle silhouette)
+    // Organic Mediterranean Cypresses (smooth spindle silhouette with color variation)
     if (cypressMatrices.length) {
-      makeInst(
-        new THREE.CapsuleGeometry(0.95, 4.4, 5, 7),
-        new THREE.MeshStandardMaterial({ color: 0x294028, roughness: 0.92 }),
-        cypressMatrices
+      tintTree(
+        makeInst(
+          new THREE.CapsuleGeometry(0.95, 4.4, 5, 7),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }),
+          cypressMatrices
+        ),
+        0x314a2f,
+        0.30
       );
     }
 
@@ -1040,6 +1139,12 @@ export class WorldScene {
     if (this.lampGlowMat) {
       this.lampGlowMat.opacity = Math.min(1, preset.lampGlow * 0.92);
     }
+    if (this.ridgeUniforms) {
+      this.ridgeUniforms.uFog.value.set(preset.fogColor);
+      this.ridgeUniforms.uRim.value.set(preset.sunColor);
+      this.ridgeUniforms.uSunDir.value.set(...preset.sunDir).normalize();
+    }
+    this._bakeEnvironment(preset);
     this.skyPreset = preset;
   }
 

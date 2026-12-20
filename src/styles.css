@@ -45,6 +45,32 @@ html, body {
   display: block;
 }
 
+/* Pure-CSS Forza-style radial speed lines (0 kB image, GPU opacity!) */
+#speedLines {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 240, 220, 0) 0deg,
+    rgba(255, 240, 220, 0) 7deg,
+    rgba(255, 242, 226, 0.14) 7.6deg,
+    rgba(255, 240, 220, 0) 8.4deg
+  );
+  -webkit-mask-image: radial-gradient(circle at center, transparent 42%, black 98%);
+  mask-image: radial-gradient(circle at center, transparent 42%, black 98%);
+  transition: opacity 0.12s linear;
+}
+
+#gear.shiftFlash {
+  color: #fff;
+  background: #ff4e3b;
+  border-color: #ff9c8e;
+  box-shadow: 0 0 14px rgba(255, 78, 59, 0.8);
+}
+
 /* ==================== HUD ==================== */
 #hud {
   position: fixed;

@@ -199,6 +199,12 @@ export class HUD {
     const rpmNorm = Math.max(0, Math.min(1, bike.rpm / 16000));
     this.elRpmArc.setAttribute('stroke-dasharray', `${(rpmNorm * 100).toFixed(1)} 100`);
     this.elRpmArc.setAttribute('stroke', rpmNorm > 0.88 ? '#ff4e3b' : '#ffffff');
+    this.elGear.classList.toggle('shiftFlash', rpmNorm > 0.91);
+    const lines = document.getElementById('speedLines');
+    if (lines) {
+      const spdAlpha = Math.max(0, Math.min(0.85, ((kmh - 155) / 145) * 0.52 + bike.boostActive * 0.35));
+      lines.style.opacity = spdAlpha.toFixed(2);
+    }
     // Needle sweeps -135 deg (0k) to +135 deg (16k)
     const needleDeg = -135 + rpmNorm * 270;
     this.elRpmNeedle.setAttribute('transform', `rotate(${needleDeg.toFixed(1)} 132 132)`);

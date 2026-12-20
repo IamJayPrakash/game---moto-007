@@ -465,6 +465,12 @@ function updateCamera(dt, time) {
   }
 
   camera.position.copy(camPos);
+  // Subtle Forza/MotoGP high-speed & scrape micro-camera shake
+  const shakeAmt = Math.max(0, spdNorm - 0.65) * 0.04 + bike.boostActive * 0.035 + bike.scrapeIntensity * 0.09;
+  if (shakeAmt > 0.002) {
+    camera.position.x += (Math.random() - 0.5) * shakeAmt;
+    camera.position.y += (Math.random() - 0.5) * shakeAmt * 0.7;
+  }
   camera.lookAt(camLook);
   // Subtle MotoGP horizon tilt in chase cam!
   camera.rotateZ(-bike.lean * (isWide ? 0.14 : 0.24));
