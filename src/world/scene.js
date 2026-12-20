@@ -950,7 +950,7 @@ export class WorldScene {
           const sx = 1.6 + seeded(i * 2.7) * 3.4;
           const sy = 1.1 + seeded(i * 4.3) * 2.4;
           const sz = 1.6 + seeded(i * 9.1) * 3.0;
-          dummy.position.set(wx, gY - 0.55, wz);
+          dummy.position.set(wx, gY - sy * 0.42 - 1.15, wz);
           dummy.rotation.set(seeded(i) * 0.5, seeded(i * 2) * 3.1, seeded(i * 3) * 0.4);
           dummy.scale.set(sx, sy, sz);
           dummy.updateMatrix();
@@ -1123,9 +1123,9 @@ export class WorldScene {
       rPos.setXYZ(i, vx * n, vy * (n * 0.82), vz * n);
       const topT = Math.max(0, Math.min(1, vy * 0.65 + 0.45));
       cTmp.setRGB(
-        0.20 + topT * 0.18,
-        0.21 + topT * 0.19,
-        0.20 + topT * 0.14
+        0.10 + topT * 0.11,
+        0.105 + topT * 0.105,
+        0.095 + topT * 0.085
       );
       rCol[i * 3] = cTmp.r;
       rCol[i * 3 + 1] = cTmp.g;

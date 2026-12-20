@@ -186,7 +186,7 @@ export class HUD {
     if (this.elFmBtn) this.elFmBtn.setAttribute('aria-pressed', String(fmMode));
     if (this.elTrackName && trackName) this.elTrackName.textContent = settings.music ? trackName : `${trackName} · Muted`;
     const sfxPct = Math.round((settings.sfxVolume ?? 0.78) * 100);
-    const musPct = Math.round((settings.musicVolume ?? 0.72) * 100);
+    const musPct = Math.round((settings.musicVolume ?? 0.50) * 100);
     if (this.elSfxSlider) this.elSfxSlider.value = String(sfxPct);
     if (this.elMusicSlider) this.elMusicSlider.value = String(musPct);
     if (this.elSfxPct) this.elSfxPct.textContent = `${sfxPct}%`;
@@ -477,6 +477,10 @@ export class HUD {
     if (b.bodyStyle === 'auto') return '3-Wheeler';
     if (b.bodyStyle === 'carriage') return 'Carriage';
     if (b.bodyStyle === 'sidecar') return 'Sidecar';
+    if (b.bodyStyle === 'tractor') return 'Tractor';
+    if (b.bodyStyle === 'trolley') return 'Trolley';
+    if (b.bodyStyle === 'cycle') return 'Bicycle';
+    if (b.bodyStyle === 'scooter') return 'Scooter';
     if (b.bodyStyle === 'cruiser') return 'Classic';
     if (b.bodyStyle === 'commuter') return 'Commuter';
     return 'Superbike';
@@ -508,7 +512,7 @@ export class HUD {
       <div class="titleHead">
         <div class="brandWord">MOTO</div>
         <div class="brandSub">Sunset Pass · Garage</div>
-        <p class="brandDesc">Carve a continuous 12 km sunset mountain pass from Mirror Lake to Starlight Point. Pick from 11 custom 007 rides, fire up real engine soundscapes, and drop in your own music — instant load, smooth FPS on any device.</p>
+        <p class="brandDesc">Carve a continuous 12 km sunset mountain pass from Mirror Lake to Starlight Point. Pick from ${BIKES.length} custom 007 rides, fire up real engine soundscapes, and drop in your own music — instant load, smooth FPS on any device.</p>
         <div class="pillRow topModes">${modeHtml}</div>
       </div>
       <div class="menuGrid showroomBar">
@@ -580,7 +584,7 @@ export class HUD {
         <div class="gmHead">
           <div>
             <h2>Select Vehicle</h2>
-            <p class="modalSub">All 11 rides · Custom 007 plates &amp; unique sounds</p>
+            <p class="modalSub">All ${BIKES.length} rides · Custom 007 plates &amp; unique sounds</p>
           </div>
           <button class="secBtn" data-close-garage="1">Done</button>
         </div>
@@ -653,7 +657,7 @@ export class HUD {
           <option value="off" ${settings.touchMode === 'off' ? 'selected' : ''}>Off</option>
         </select></div>
         <div class="settingRow"><span>Bike / SFX Volume</span><input type="range" min="0" max="100" value="${Math.round((settings.sfxVolume ?? 0.78) * 100)}" data-vol="sfxVolume" style="width:140px;accent-color:#f4a34c;" /></div>
-        <div class="settingRow"><span>Music / FM Volume</span><input type="range" min="0" max="100" value="${Math.round((settings.musicVolume ?? 0.72) * 100)}" data-vol="musicVolume" style="width:140px;accent-color:#f4a34c;" /></div>
+        <div class="settingRow"><span>Music / FM Volume</span><input type="range" min="0" max="100" value="${Math.round((settings.musicVolume ?? 0.50) * 100)}" data-vol="musicVolume" style="width:140px;accent-color:#f4a34c;" /></div>
         <div class="modalActions">
           <button class="actionBtn" style="padding:10px 26px;font-size:14px;" data-back="1">Done</button>
         </div>

@@ -45,7 +45,7 @@ const audio = new MotoAudio();
 audio.setEnabled(settings.sound);
 audio.setMusicEnabled(settings.music);
 audio.setSfxVolume(settings.sfxVolume ?? 0.78);
-audio.setMusicVolume(settings.musicVolume ?? 0.72);
+audio.setMusicVolume(settings.musicVolume ?? 0.50);
 audio.onTrackChange = (name, _on, fmMode) => {
   hud.syncSettings(settings, CAM_NAMES[camIndex], name, Boolean(fmMode ?? audio.fmMode));
 };
@@ -549,15 +549,15 @@ function updateCamera(dt, time) {
   if (state === 'title') {
     // Cinematic side-3/4 dusk showcase showing rider posture, sculpted fairings, winglets & wheels!
     const a = time * 0.16 + 1.88;
-    const isCarriage = playerSpec.bodyStyle === 'carriage';
-    const isSidecar = playerSpec.bodyStyle === 'sidecar';
-    const dist = isCarriage ? 5.1 : isSidecar ? 4.15 : 3.65;
+    const isCarriage = playerSpec.bodyStyle === 'carriage' || playerSpec.bodyStyle === 'trolley';
+    const isSidecar = playerSpec.bodyStyle === 'sidecar' || playerSpec.bodyStyle === 'tractor';
+    const dist = isCarriage ? 5.6 : isSidecar ? 4.4 : 3.65;
     const cx = bike.worldX + Math.sin(a) * dist;
     const cz = bike.worldZ + Math.cos(a) * dist;
-    const cy = bike.worldY + (isCarriage ? 1.55 : 1.18) + Math.sin(time * 0.35) * 0.10;
+    const cy = bike.worldY + (isCarriage ? 1.85 : isSidecar ? 1.45 : 1.18) + Math.sin(time * 0.35) * 0.10;
     camera.up.set(0, 1, 0);
     camera.position.set(cx, cy, cz);
-    camera.lookAt(bike.worldX, bike.worldY + (isCarriage ? 0.90 : 0.72), bike.worldZ - (isCarriage ? 0.55 : 0.05));
+    camera.lookAt(bike.worldX, bike.worldY + (isCarriage ? 1.05 : isSidecar ? 0.85 : 0.72), bike.worldZ + (playerSpec.bodyStyle === 'trolley' ? 0.65 : isCarriage ? -0.55 : -0.05));
     camera.fov = 45;
     camera.updateProjectionMatrix();
     playerRig.riderPivot.visible = true;
@@ -593,9 +593,9 @@ function updateCamera(dt, time) {
   }
 
   const isWide = camIndex === 2;
-  const distExtra = playerSpec.bodyStyle === 'carriage' ? 1.8 : playerSpec.bodyStyle === 'auto' ? 0.8 : 0;
+  const distExtra = playerSpec.bodyStyle === 'trolley' ? 3.2 : playerSpec.bodyStyle === 'carriage' ? 1.8 : playerSpec.bodyStyle === 'tractor' ? 1.4 : playerSpec.bodyStyle === 'auto' ? 0.8 : 0;
   const distBack = (isWide ? 6.6 : 4.55) + distExtra + spdNorm * 0.85 + bike.boostActive * 0.6;
-  const height = (isWide ? 2.6 : 1.72) + (playerSpec.bodyStyle === 'carriage' || playerSpec.bodyStyle === 'auto' ? 0.45 : 0);
+  const height = (isWide ? 2.6 : 1.72) + (['carriage', 'auto', 'tractor', 'trolley'].includes(playerSpec.bodyStyle) ? 0.65 : 0);
   const sideBias = bike.lean * (isWide ? 0.8 : 0.55);
 
   tmpVec.set(

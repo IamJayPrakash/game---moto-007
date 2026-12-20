@@ -225,6 +225,32 @@ const ENGINE_VOICES = {
     g2: 0, g3: 0, gSub: 0,
     drive: 1.0, screamMin: 100, screamSpan: 100, bodyMin: 100, bodySpan: 100,
     lfoRate: 1, lfoDepth: 0, whine: 0.0
+  },
+  tractor_diesel: {
+    // Classic Indian farm tractor 3-cyl diesel -> heavy slow "dhak-dhak-dhak" bass chug!
+    tractor: true,
+    mult: 0.55, h2: 1.0, h3: 1.5, sub: 0.5,
+    w1: 'sawtooth', w2: 'triangle', w3: 'sine',
+    g2: 0.24, g3: 0.06, gSub: 0.45,
+    drive: 2.6, screamMin: 160, screamSpan: 280, bodyMin: 70, bodySpan: 110,
+    lfoRate: 8, lfoDepth: 6.0, whine: 0.0
+  },
+  cycle_bell: {
+    // Desi steel bicycle -> quiet authentic freewheel chain tick "tik-tik-tik"!
+    cycle: true,
+    mult: 0.5, h2: 1.0, h3: 1.5, sub: 0.5,
+    w1: 'sine', w2: 'sine', w3: 'sine',
+    g2: 0, g3: 0, gSub: 0,
+    drive: 1.0, screamMin: 100, screamSpan: 100, bodyMin: 100, bodySpan: 100,
+    lfoRate: 1, lfoDepth: 0, whine: 0.0
+  },
+  scooter_cvt: {
+    // Honda Activa-style 110cc gearless scooter -> smooth zippy CVT hum!
+    mult: 1.15, h2: 0.75, h3: 1.5, sub: 0.5,
+    w1: 'triangle', w2: 'sine', w3: 'triangle',
+    g2: 0.34, g3: 0.14, gSub: 0.28,
+    drive: 1.8, screamMin: 340, screamSpan: 950, bodyMin: 145, bodySpan: 240,
+    lfoRate: 12, lfoDepth: 4.5, pulseDepth: 0.08, noiseAmt: 0.06, whine: 0.09
   }
 };
 
@@ -247,15 +273,16 @@ export class MotoAudio {
     this.onTrackChange = null;
     this.customAudio = null;
     this.customUrl = null;
-    this.customName = null;
-    this.usingCustom = false;
+    this.customName = 'Featured Track';
+    this.defaultTrackAvailable = true;
+    this.usingCustom = true;
     this.fmMode = false;
     this.fmStations = [];
     this.fmIndex = 0;
     this.fmAudio = null;
     this.fmLoading = false;
     this.sfxVolume = 0.78;
-    this.musicVolume = 0.72;
+    this.musicVolume = 0.50;
   }
 
   _targetMusicGain() {
@@ -274,7 +301,7 @@ export class MotoAudio {
     if (this.musicGain && this.ctx) {
       this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.06);
     }
-    if (this.customAudio) this.customAudio.volume = this.musicVolume * 0.85;
+    if (this.customAudio) this.customAudio.volume = this.musicVolume;
     if (this.fmAudio) this.fmAudio.volume = this.musicVolume * 0.85;
   }
 
@@ -434,7 +461,7 @@ export class MotoAudio {
     this.customName = file.name.replace(/\.[^.]+$/, '').slice(0, 26);
     const el = new Audio(this.customUrl);
     el.loop = true;
-    el.volume = 0.55;
+    el.volume = this.musicVolume;
     this.customAudio = el;
     this.usingCustom = true;
     this.musicEnabled = true;
@@ -458,6 +485,7 @@ export class MotoAudio {
       }
     }
     if (!this.customAudio) return;
+    this.customAudio.volume = this.musicVolume;
     if (!this.fmMode && this.usingCustom && this.musicEnabled && this.enabled) {
       this.customAudio.play().catch(() => {});
     } else {
@@ -473,9 +501,16 @@ export class MotoAudio {
     }
     if (this.usingCustom) {
       this.usingCustom = false;
+      this.trackIndex = 0;
       this._syncCustomPlayback();
       if (this.musicGain && this.ctx && this.musicEnabled) {
-        this.musicGain.gain.setTargetAtTime(0.44, this.ctx.currentTime, 0.12);
+        this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.12);
+      }
+    } else if (this.trackIndex === MUSIC_TRACKS.length - 1 && this.customAudio && this.defaultTrackAvailable) {
+      this.usingCustom = true;
+      this._syncCustomPlayback();
+      if (this.musicGain && this.ctx) {
+        this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
       }
     } else {
       this.trackIndex = (this.trackIndex + 1) % MUSIC_TRACKS.length;
@@ -637,7 +672,26 @@ export class MotoAudio {
       });
 
       this.initialized = true;
-      this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled);
+      // Load bundled default music track (./music.mp3) at 50% volume, falling back cleanly to built-in synth if absent.
+      if (!this.customAudio && typeof Audio !== 'undefined') {
+        const defEl = new Audio('./music.mp3');
+        defEl.loop = true;
+        defEl.preload = 'auto';
+        defEl.volume = this.musicVolume;
+        defEl.addEventListener('error', () => {
+          if (this.customAudio !== defEl) return;
+          this.defaultTrackAvailable = false;
+          this.usingCustom = false;
+          if (this.musicGain && this.ctx) {
+            this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.12);
+          }
+          this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, this.fmMode);
+        });
+        this.customAudio = defEl;
+        this.usingCustom = !this.fmMode;
+      }
+      this._syncCustomPlayback();
+      this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, this.fmMode);
     } catch (err) {
       this.initialized = false;
       console.error('Audio init failed:', err);
@@ -1314,6 +1368,57 @@ export class MotoAudio {
     }
 
     const v = ENGINE_VOICES[this.voiceKey] || ENGINE_VOICES.ducati_v4;
+
+    // Distinct Desi Bicycle freewheel chain tick synced to wheel speed!
+    if (v.cycle) {
+      this.engineBus.gain.setTargetAtTime(0, now, 0.04);
+      this.whineGain.gain.setTargetAtTime(0, now, 0.04);
+      if (this.pulseLfoGain) this.pulseLfoGain.gain.setTargetAtTime(0, now, 0.03);
+      if (this.exhNoiseGain) this.exhNoiseGain.gain.setTargetAtTime(0, now, 0.03);
+      if (speedMs > 0.8 && this.noiseBuf) {
+        this.thumpTimer -= dt;
+        const p = Math.max(0.055, 0.16 - (speedMs / 28) * 0.10);
+        if (this.thumpTimer <= 0) {
+          const tk = this.ctx.createBufferSource(); tk.buffer = this.noiseBuf;
+          const tf = this.ctx.createBiquadFilter(); tf.type = 'bandpass'; tf.frequency.value = 3400; tf.Q.value = 3.2;
+          const tg = this.ctx.createGain();
+          tg.gain.setValueAtTime(0.08, now); tg.gain.exponentialRampToValueAtTime(0.001, now + 0.015);
+          tk.connect(tf); tf.connect(tg); tg.connect(this.sfxGain);
+          tk.start(now, Math.random() * 1.1, 0.02);
+          this.thumpTimer += p;
+        }
+      }
+      const speedNorm = Math.min(1, speedMs / 60);
+      this.windFilter.frequency.setTargetAtTime(240 + speedNorm * 950, now, 0.05);
+      this.windGain.gain.setTargetAtTime(speedNorm * speedNorm * 0.14, now, 0.05);
+      this.tireGain.gain.setTargetAtTime(Math.min(0.1, speedNorm * 0.04), now, 0.05);
+      return;
+    }
+
+    // Distinct Indian Tractor heavy diesel "dhak-dhak-dhak" chug!
+    if (v.tractor) {
+      if (this.pulseLfoGain) this.pulseLfoGain.gain.setTargetAtTime(0, now, 0.03);
+      if (this.exhNoiseGain) this.exhNoiseGain.gain.setTargetAtTime(0.02, now, 0.04);
+      this.whineGain.gain.setTargetAtTime(0, now, 0.04);
+      const hum = Math.max(24, (rpm / 60) * 0.55);
+      this.osc1.frequency.setTargetAtTime(hum, now, 0.03);
+      this.oscSub.frequency.setTargetAtTime(hum * 0.5, now, 0.03);
+      this.screamFilter.frequency.setTargetAtTime(140 + throttle * 110, now, 0.04);
+      this.engineBus.gain.setTargetAtTime((0.035 + throttle * 0.04) * (shiftCut ? 0.2 : 1), now, 0.04);
+      if (!shiftCut) {
+        const period = Math.max(0.036, 90 / Math.max(580, rpm));
+        this.thumpTimer -= dt;
+        if (this.thumpTimer <= 0) {
+          this._triggerThump(Math.min(2400, rpm * 0.72), throttle * 1.15, boostActive);
+          this.thumpTimer += period * (0.95 + Math.random() * 0.1);
+        }
+      }
+      const speedNorm = Math.min(1, speedMs / 60);
+      this.windFilter.frequency.setTargetAtTime(260 + speedNorm * 1000, now, 0.05);
+      this.windGain.gain.setTargetAtTime(speedNorm * speedNorm * 0.16, now, 0.05);
+      this.tireGain.gain.setTargetAtTime(Math.min(0.22, slip * 0.14 + scrape * 0.3), now, 0.04);
+      return;
+    }
 
     // Distinct Royal Horse Buggy "clip-clop" hoofbeats synced to carriage speed!
     if (v.horse) {
