@@ -2,18 +2,18 @@ export const ROUTE_LENGTH = 12000; // 12 km continuous alpine-to-coast descent
 export const ROAD_HALF_WIDTH = 5.5; // 11m sweeping two-lane mountain pass
 
 export const STAGES = [
-  { name: 'Lago di Sera', start: 0, end: 2000, biome: 'lake', desc: 'High alpine water & dam overlook' },
-  { name: 'Bosco Verde', start: 2000, end: 4000, biome: 'forest', desc: 'Pine switchbacks & twilight shade' },
-  { name: 'San Luca', start: 4000, end: 6000, biome: 'village', desc: 'Terracotta ridge & amber streetlamps' },
-  { name: 'Val di Rocca', start: 6000, end: 8000, biome: 'canyon', desc: 'Cliffside viaducts & stone tunnel' },
-  { name: 'Passo delle Aquile', start: 8000, end: 10000, biome: 'crest', desc: 'Fast summit sweepers & hairpins' },
-  { name: 'Punta Stella', start: 10000, end: 12000, biome: 'coast', desc: 'Sea breeze & lighthouse finish' }
+  { name: 'Mirror Lake', start: 0, end: 2000, biome: 'lake', desc: 'High mountain lake & dam overlook' },
+  { name: 'Pine Ridge', start: 2000, end: 4000, biome: 'forest', desc: 'Forest switchbacks & twilight shade' },
+  { name: 'Hilltop Village', start: 4000, end: 6000, biome: 'village', desc: 'Hillside cottages & warm streetlamps' },
+  { name: 'Stone Canyon', start: 6000, end: 8000, biome: 'canyon', desc: 'Cliffside bridges & rock tunnel' },
+  { name: 'Eagle Pass', start: 8000, end: 10000, biome: 'crest', desc: 'Fast summit sweepers & hairpins' },
+  { name: 'Starlight Point', start: 10000, end: 12000, biome: 'coast', desc: 'Sea breeze & lighthouse finish' }
 ];
 
 export const BIKES = [
   {
     id: 0,
-    name: 'Verona R4',
+    name: 'Viper R4',
     engineLabel: '998cc Twin-Pulse V4',
     layout: 'V4',
     voice: 'ducati_v4',
@@ -49,7 +49,7 @@ export const BIKES = [
   },
   {
     id: 1,
-    name: 'Furia V4R',
+    name: 'Fury V4R',
     engineLabel: '1103cc 65° V4 Roar',
     layout: 'V4',
     voice: 'aprilia_v4',
@@ -85,7 +85,7 @@ export const BIKES = [
   },
   {
     id: 2,
-    name: 'Saetta 880',
+    name: 'Flash 880',
     engineLabel: '888cc 120° Triple',
     layout: 'I3',
     voice: 'triple_i3',
@@ -121,7 +121,7 @@ export const BIKES = [
   },
   {
     id: 3,
-    name: 'Lampo ZX10',
+    name: 'Thunder ZX10',
     engineLabel: '998cc Screamer I4',
     layout: 'I4',
     voice: 'screamer_i4',
@@ -157,7 +157,7 @@ export const BIKES = [
   },
   {
     id: 4,
-    name: 'Azzurra M1',
+    name: 'Cobalt M1',
     engineLabel: '1000cc Crossplane CP4',
     layout: 'V4',
     voice: 'crossplane_cp4',
@@ -193,7 +193,7 @@ export const BIKES = [
   },
   {
     id: 5,
-    name: 'Bianca GP25',
+    name: 'Apex GP25',
     engineLabel: '1000cc Factory V4',
     layout: 'V4',
     voice: 'factory_v4',
@@ -230,11 +230,11 @@ export const BIKES = [
 ];
 
 export const RIVAL_LIVERIES = [
-  { name: 'Bellini', color: 0x2266d0, accent: 0xf0f4ff, number: '23', skill: 0.99 },
-  { name: 'Rinaldi', color: 0xe67e22, accent: 0x1c2026, number: '7', skill: 0.95 },
-  { name: 'Marchetti', color: 0x2e9e5b, accent: 0xf4f7f2, number: '64', skill: 0.92 },
-  { name: 'Conti', color: 0x8e3ac4, accent: 0xf4e8ff, number: '31', skill: 0.88 },
-  { name: 'Ferri', color: 0xd9c236, accent: 0x181c22, number: '95', skill: 0.84 }
+  { name: 'Cole', color: 0x2266d0, accent: 0xf0f4ff, number: '23', skill: 0.99 },
+  { name: 'Ryder', color: 0xe67e22, accent: 0x1c2026, number: '7', skill: 0.95 },
+  { name: 'Hayes', color: 0x2e9e5b, accent: 0xf4f7f2, number: '64', skill: 0.92 },
+  { name: 'Vance', color: 0x8e3ac4, accent: 0xf4e8ff, number: '31', skill: 0.88 },
+  { name: 'Blake', color: 0xd9c236, accent: 0x181c22, number: '95', skill: 0.84 }
 ];
 
 export const SKY_PRESETS = {

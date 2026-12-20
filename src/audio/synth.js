@@ -24,7 +24,7 @@ export const MUSIC_TRACKS = [
   },
   {
     id: 'sera-dusk',
-    name: 'Sera Dusk',
+    name: 'Sunset Drive',
     bpm: 108,
     leadWave: 'triangle',
     bassWave: 'sawtooth',

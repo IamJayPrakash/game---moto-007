@@ -396,8 +396,8 @@ export class HUD {
     this.overlay.innerHTML = `
       <div class="titleHead">
         <div class="brandWord">MOTO</div>
-        <div class="brandSub">Passo Sera · Superbike</div>
-        <p class="brandDesc">Carve a continuous 12 km Italian alpine-to-coast dusk pass on a 16,000 RPM superbike. Zero heavy downloads — tuned for smooth FPS on any device.</p>
+        <div class="brandSub">Sunset Pass · Superbike</div>
+        <p class="brandDesc">Carve a continuous 12 km mountain-to-coast dusk highway on a 17,000 RPM superbike. Tiny download — smooth FPS on any device.</p>
       </div>
       <div class="menuGrid">
         <div style="display:flex;flex-direction:column;gap:14px;">
@@ -439,7 +439,7 @@ export class HUD {
     this.overlay.innerHTML = `
       <div class="modalCard">
         <h2>Paused</h2>
-        <p class="modalSub">Passo Sera · ${MODES[settings.mode].label}</p>
+        <p class="modalSub">Sunset Pass · ${MODES[settings.mode].label}</p>
         <div class="modalActions" style="justify-content:flex-start;">
           <button class="actionBtn" style="padding:10px 26px;font-size:14px;" data-resume="1">Resume</button>
           <button class="secBtn" data-restart="1">Restart</button>
@@ -511,7 +511,7 @@ export class HUD {
     this.overlay.hidden = false;
     this.overlay.className = 'center';
     const spd = Math.round(units === 'mph' ? topSpeedKmh * 0.621371 : topSpeedKmh);
-    const title = mode === 'race' ? (rank === 1 ? 'Victory!' : `Finished P${rank}`) : 'Punta Stella';
+    const title = mode === 'race' ? (rank === 1 ? 'Victory!' : `Finished P${rank}`) : 'Starlight Point';
     this.overlay.innerHTML = `
       <div class="modalCard">
         <h2>${title}</h2>

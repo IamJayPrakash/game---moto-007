@@ -647,8 +647,8 @@ export class WorldScene {
       this.scene.add(group);
     };
 
-    buildArch(14, 'PASSO SERA · START', false);
-    buildArch(this.route.length - 18, 'PUNTA STELLA · FINISH', true);
+    buildArch(14, 'SUNSET PASS · START', false);
+    buildArch(this.route.length - 18, 'STARLIGHT POINT · FINISH', true);
 
     // Stage marker arches (lightweight slender truss)
     for (let i = 1; i < STAGES.length; i++) {

@@ -246,7 +246,7 @@ export function createChevronTexture(dir = 'right') {
 }
 
 // Start / Finish arch banner texture
-export function createBannerTexture(text = 'PASSO SERA') {
+export function createBannerTexture(text = 'SUNSET PASS') {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 96;
