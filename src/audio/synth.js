@@ -63,13 +63,66 @@ export const MUSIC_TRACKS = [
   }
 ];
 
+/** Distinct real-world motorcycle acoustic firing profiles (crank angle, harmonics, pulse, cam whine!) */
+const ENGINE_VOICES = {
+  screamer_i4: {
+    // Even 180° flat-plane crank -> silky turbine siren shriek!
+    mult: 2.25, h2: 0.5, h3: 2.0, sub: 0.25,
+    w1: 'sawtooth', w2: 'sawtooth', w3: 'sawtooth',
+    g2: 0.42, g3: 0.30, gSub: 0.22,
+    drive: 2.4, screamMin: 950, screamSpan: 4200, bodyMin: 260, bodySpan: 420,
+    lfoRate: 12, lfoDepth: 2.0, whine: 0.0
+  },
+  crossplane_cp4: {
+    // Yamaha uneven 270-180-90-180° crank -> menacing V8-like burbling snarl!
+    mult: 1.55, h2: 0.506, h3: 1.25, sub: 0.25,
+    w1: 'sawtooth', w2: 'square', w3: 'triangle',
+    g2: 0.62, g3: 0.24, gSub: 0.58,
+    drive: 4.2, screamMin: 480, screamSpan: 2400, bodyMin: 115, bodySpan: 220,
+    lfoRate: 30, lfoDepth: 34.0, whine: 0.04
+  },
+  ducati_v4: {
+    // Ducati Twin-Pulse V4 -> deep syncopated heartbeat bark turning into husky baritone roar!
+    mult: 1.42, h2: 0.70, h3: 1.50, sub: 0.35,
+    w1: 'sawtooth', w2: 'sawtooth', w3: 'square',
+    g2: 0.58, g3: 0.20, gSub: 0.65,
+    drive: 4.8, screamMin: 520, screamSpan: 2700, bodyMin: 125, bodySpan: 240,
+    lfoRate: 24, lfoDepth: 46.0, whine: 0.06
+  },
+  aprilia_v4: {
+    // Aprilia 65° RSV4 -> razor-edged angry mid-range bark & crisp rasp!
+    mult: 1.68, h2: 0.66, h3: 1.98, sub: 0.33,
+    w1: 'sawtooth', w2: 'sawtooth', w3: 'square',
+    g2: 0.55, g3: 0.26, gSub: 0.54,
+    drive: 4.5, screamMin: 680, screamSpan: 3100, bodyMin: 155, bodySpan: 290,
+    lfoRate: 28, lfoDepth: 28.0, whine: 0.05
+  },
+  triple_i3: {
+    // Triumph/MV 120° Inline-3 -> signature howling 1.5x turbine whistle + throaty growl!
+    mult: 1.52, h2: 0.75, h3: 1.50, sub: 0.50,
+    w1: 'sawtooth', w2: 'triangle', w3: 'sine',
+    g2: 0.56, g3: 0.34, gSub: 0.44,
+    drive: 3.1, screamMin: 640, screamSpan: 3200, bodyMin: 185, bodySpan: 310,
+    lfoRate: 18, lfoDepth: 8.5, whine: 0.14
+  },
+  factory_v4: {
+    // Factory GP25 V4 + iconic gear-driven straight-cut cam whine!
+    mult: 1.76, h2: 0.502, h3: 2.01, sub: 0.25,
+    w1: 'sawtooth', w2: 'sawtooth', w3: 'square',
+    g2: 0.54, g3: 0.28, gSub: 0.60,
+    drive: 4.6, screamMin: 720, screamSpan: 3500, bodyMin: 140, bodySpan: 280,
+    lfoRate: 26, lfoDepth: 32.0, whine: 0.22
+  }
+};
+
 export class MotoAudio {
   constructor() {
     this.ctx = null;
     this.enabled = true;
     this.musicEnabled = true;
     this.initialized = false;
-    this.layout = 'I4';
+    this.layout = 'V4';
+    this.voiceKey = 'ducati_v4';
     this.basePitch = 1.0;
     this.lastPop = 0;
     this.lastThrottle = 0;
@@ -138,6 +191,9 @@ export class MotoAudio {
       this.osc2 = ctx.createOscillator(); this.osc2.type = 'sawtooth';
       this.osc3 = ctx.createOscillator(); this.osc3.type = 'square';
       this.oscSub = ctx.createOscillator(); this.oscSub.type = 'triangle';
+      // Straight-cut gear cam whine (signature of Factory V4 & Inline-3 Triple!)
+      this.oscWhine = ctx.createOscillator(); this.oscWhine.type = 'sine';
+      this.whineGain = ctx.createGain(); this.whineGain.gain.value = 0;
 
       this.osc2Gain = ctx.createGain(); this.osc2Gain.gain.value = 0.50;
       this.osc3Gain = ctx.createGain(); this.osc3Gain.gain.value = 0.14;
@@ -147,12 +203,13 @@ export class MotoAudio {
       this.osc2.connect(this.osc2Gain); this.osc2Gain.connect(this.shaper);
       this.osc3.connect(this.osc3Gain); this.osc3Gain.connect(this.shaper);
       this.oscSub.connect(this.subGain); this.subGain.connect(this.bodyFilter);
+      this.oscWhine.connect(this.whineGain); this.whineGain.connect(this.engineBus);
       this.shaper.connect(this.screamFilter);
       this.screamFilter.connect(this.engineBus);
       this.bodyFilter.connect(this.engineBus);
       this.engineBus.connect(this.comp);
 
-      this.osc1.start(); this.osc2.start(); this.osc3.start(); this.oscSub.start();
+      this.osc1.start(); this.osc2.start(); this.osc3.start(); this.oscSub.start(); this.oscWhine.start();
 
       this.lfo = ctx.createOscillator(); this.lfo.frequency.value = 24;
       this.lfoGain = ctx.createGain(); this.lfoGain.gain.value = 3.5;
@@ -235,8 +292,18 @@ export class MotoAudio {
   }
 
   setBikeSpec(spec) {
-    this.layout = spec.layout || 'I4';
+    this.layout = spec.layout || 'V4';
+    this.voiceKey = spec.voice || 'ducati_v4';
     this.basePitch = spec.basePitch || 1.0;
+    const v = ENGINE_VOICES[this.voiceKey] || ENGINE_VOICES.ducati_v4;
+    if (this.initialized && this.osc1) {
+      this.osc1.type = v.w1;
+      this.osc2.type = v.w2;
+      this.osc3.type = v.w3;
+      this.shaper.curve = this._makeDriveCurve(v.drive);
+      this.osc2Gain.gain.value = v.g2;
+      this.subGain.gain.value = v.gSub;
+    }
   }
 
   setEnabled(on) {
@@ -440,23 +507,28 @@ export class MotoAudio {
     }
     this.lastThrottle = throttle;
 
-    const layoutMult = this.layout === 'V4' ? 1.82 : this.layout === 'I3' ? 1.56 : 2.15;
-    const f = Math.max(40, (rpm / 60) * layoutMult * this.basePitch);
-    const revNorm = Math.min(1, rpm / 16000);
+    const v = ENGINE_VOICES[this.voiceKey] || ENGINE_VOICES.ducati_v4;
+    const f = Math.max(38, (rpm / 60) * v.mult * this.basePitch);
+    const revNorm = Math.min(1, rpm / 17000);
 
-    this.osc1.frequency.setTargetAtTime(f, now, 0.012);
-    this.osc2.frequency.setTargetAtTime(this.layout === 'V4' ? f * 0.506 : this.layout === 'I3' ? f * 0.75 : f * 0.5, now, 0.012);
-    this.osc3.frequency.setTargetAtTime(this.layout === 'I3' ? f * 1.5 : f * 2.0, now, 0.012);
-    this.oscSub.frequency.setTargetAtTime(f * 0.25, now, 0.015);
-    this.lfo.frequency.setTargetAtTime(16 + revNorm * 42, now, 0.05);
-    this.lfoGain.gain.setTargetAtTime(this.layout === 'V4' ? 12 : 4.5, now, 0.05);
+    // Distinct crank-angle firing cadence & harmonic ratios for EVERY bike!
+    this.osc1.frequency.setTargetAtTime(f, now, 0.011);
+    this.osc2.frequency.setTargetAtTime(f * v.h2, now, 0.011);
+    this.osc3.frequency.setTargetAtTime(f * v.h3, now, 0.011);
+    this.oscSub.frequency.setTargetAtTime(f * v.sub, now, 0.014);
+    this.oscWhine.frequency.setTargetAtTime(f * 4.5, now, 0.02);
+    this.whineGain.gain.setTargetAtTime(v.whine * (0.15 + revNorm * 0.85), now, 0.04);
 
-    const cut = shiftCut ? 0.15 : 1.0;
-    const engLevel = (0.13 + throttle * 0.17 + revNorm * 0.18 + boostActive * 0.12) * cut;
+    // Uneven firing pulse modulation gives CP4 & Twin-Pulse V4 their unmistakable rumble/bark!
+    this.lfo.frequency.setTargetAtTime(v.lfoRate + revNorm * 38, now, 0.04);
+    this.lfoGain.gain.setTargetAtTime(v.lfoDepth * (1.15 - revNorm * 0.35), now, 0.04);
+
+    const cut = shiftCut ? 0.14 : 1.0;
+    const engLevel = (0.14 + throttle * 0.18 + revNorm * 0.20 + boostActive * 0.12) * cut;
     this.engineBus.gain.setTargetAtTime(engLevel, now, 0.022);
-    this.screamFilter.frequency.setTargetAtTime(600 + revNorm * 3200 + throttle * 850 + boostActive * 1100, now, 0.028);
-    this.bodyFilter.frequency.setTargetAtTime(150 + revNorm * 260, now, 0.03);
-    this.osc3Gain.gain.setTargetAtTime(0.06 + revNorm * 0.20, now, 0.028);
+    this.screamFilter.frequency.setTargetAtTime(v.screamMin + revNorm * v.screamSpan + throttle * 850 + boostActive * 1100, now, 0.028);
+    this.bodyFilter.frequency.setTargetAtTime(v.bodyMin + revNorm * v.bodySpan, now, 0.03);
+    this.osc3Gain.gain.setTargetAtTime(v.g3 * (0.45 + revNorm * 0.75), now, 0.028);
 
     const speedNorm = Math.min(1, speedMs / 86);
     this.windFilter.frequency.setTargetAtTime(280 + speedNorm * 1650 + boostActive * 550, now, 0.05);

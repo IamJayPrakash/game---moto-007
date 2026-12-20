@@ -425,3 +425,44 @@ export function createCypressFoliageTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+// Procedural corrugated galvanized W-beam steel highway guardrail texture
+export function createGuardrailTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 64);
+  g.addColorStop(0.0, '#c8cfd8');
+  g.addColorStop(0.18, '#eef2f6');
+  g.addColorStop(0.36, '#7a828c');
+  g.addColorStop(0.50, '#d8dfe6');
+  g.addColorStop(0.66, '#78808a');
+  g.addColorStop(0.84, '#e4e8ee');
+  g.addColorStop(1.0, '#969ea8');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 64);
+
+  // Subtle horizontal galvanized grain & splice seam bolts
+  for (let i = 0; i < 650; i++) {
+    const x = hash(i * 4.3) * 256;
+    const y = hash(i * 7.7) * 64;
+    ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.14)' : 'rgba(30,36,44,0.14)';
+    ctx.fillRect(x, y, 8, 1);
+  }
+  ctx.fillStyle = 'rgba(40,46,54,0.55)';
+  ctx.fillRect(126, 0, 3, 64);
+  for (const bx of [120, 134]) {
+    for (const by of [14, 32, 50]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

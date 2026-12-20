@@ -9,7 +9,8 @@ import {
   createCheckerTexture,
   createVillaWallTexture,
   createPineFoliageTexture,
-  createCypressFoliageTexture
+  createCypressFoliageTexture,
+  createGuardrailTexture
 } from './textures.js';
 
 function seeded(n) {
@@ -442,12 +443,16 @@ export class WorldScene {
       envMapIntensity: 0.55
     });
 
+    const railTex = createGuardrailTexture();
     this.railMat = new THREE.MeshStandardMaterial({
-      color: 0xd0d6de,
+      map: railTex,
+      bumpMap: railTex,
+      bumpScale: 0.03,
+      color: 0xd8dee6,
       roughness: 0.34,
       metalness: 0.72,
-      envMapIntensity: 1.15,
-      side: THREE.DoubleSide // Fixes back-face culling on RIGHT guardrail!
+      envMapIntensity: 1.25,
+      side: THREE.DoubleSide
     });
 
     const step = this.route.step;
@@ -557,8 +562,9 @@ export class WorldScene {
       terrMesh.receiveShadow = true;
       group.add(terrMesh);
 
-      // --- Guardrail steel ribbon on both outer edges ---
+      // --- Guardrail steel ribbon (W-beam textured with proper UVs on BOTH sides!) ---
       const gPos = [];
+      const gUV = [];
       const gIdx = [];
       const railOff = hw + 0.85;
       for (const side of [-1, 1]) {
@@ -568,14 +574,15 @@ export class WorldScene {
           const rx = this.route.rx[i], rz = this.route.rz[i];
           const wx = px + rx * railOff * side;
           const wz = pz + rz * railOff * side;
+          const u = ((i - iStart) * step) / 8;
           gPos.push(wx, py + 0.40, wz);
-          gPos.push(wx, py + 0.80, wz);
+          gPos.push(wx, py + 0.82, wz);
+          gUV.push(u, 0, u, 1);
           if (i < iEnd) {
             const b = baseOff + (i - iStart) * 2;
             if (side < 0) {
               gIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
             } else {
-              // Inward-facing winding for right-side guardrail!
               gIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
             }
           }
@@ -583,6 +590,7 @@ export class WorldScene {
       }
       const railGeo = new THREE.BufferGeometry();
       railGeo.setAttribute('position', new THREE.Float32BufferAttribute(gPos, 3));
+      railGeo.setAttribute('uv', new THREE.Float32BufferAttribute(gUV, 2));
       railGeo.setIndex(gIdx);
       railGeo.computeVertexNormals();
       const railMesh = new THREE.Mesh(railGeo, this.railMat);

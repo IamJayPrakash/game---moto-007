@@ -51,12 +51,18 @@ const bike = new BikePhysics(route, playerSpec);
 let playerRig = createBikeRig(playerSpec, { lite: false });
 world.scene.add(playerRig.root);
 
-// 5 Lightweight AI Rivals (for Road Race mode)
+// 5 Distinct AI Rivals (real varied MotoGP aero packages across the pack!)
+const RIVAL_AERO = ['yamaha', 'aprilia', 'kawasaki', 'triple', 'ducati'];
+const RIVAL_EXHAUST = ['stubby', 'undertail', 'megaphone', 'triple', 'twinhigh'];
+const RIVAL_TAIL = ['clean', 'legwings', 'fins', 'clean', 'stego'];
 const rivals = [];
 const rivalRigs = [];
 for (let i = 0; i < RIVAL_LIVERIES.length; i++) {
   const rSpec = {
     ...RIVAL_LIVERIES[i],
+    aero: RIVAL_AERO[i % RIVAL_AERO.length],
+    exhaust: RIVAL_EXHAUST[i % RIVAL_EXHAUST.length],
+    tailAero: RIVAL_TAIL[i % RIVAL_TAIL.length],
     suitPrimary: 0x1a1e24,
     suitAccent: RIVAL_LIVERIES[i].color,
     helmetColor: RIVAL_LIVERIES[i].accent,
