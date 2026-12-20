@@ -58,10 +58,12 @@ export function createRoadTextures() {
   ctx.fillRect(24, 0, 8, h);
   ctx.fillRect(w - 32, 0, 8, h);
 
-  // Subtle racing curb rumble strip edge hints
-  ctx.fillStyle = 'rgba(218, 92, 54, 0.16)';
-  ctx.fillRect(0, 0, 12, h);
-  ctx.fillRect(w - 12, 0, 12, h);
+  // Subtle MotoGP red/white apex edge curbing accents
+  for (let y = 0; y < h; y += 64) {
+    ctx.fillStyle = (y / 64) % 2 === 0 ? 'rgba(205, 58, 42, 0.52)' : 'rgba(232, 232, 224, 0.45)';
+    ctx.fillRect(0, y, 16, 64);
+    ctx.fillRect(w - 16, y, 16, 64);
+  }
 
   // Center dashed line (clean warm-white Italian pass marking)
   ctx.fillStyle = 'rgba(244, 238, 222, 0.9)';
@@ -210,7 +212,40 @@ export function createBannerTexture(text = 'PASSO SERA') {
   return tex;
 }
 
-// Start/Finish checkered line stripe texture
+// Warm Italian villa plaster facade with glowing dusk windows
+export function createVillaWallTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#c8b498';
+  ctx.fillRect(0, 0, 128, 128);
+  // Subtle stucco grain
+  for (let i = 0; i < 400; i++) {
+    const x = hash(i * 3.1) * 128;
+    const y = hash(i * 6.7) * 128;
+    ctx.fillStyle = i % 2 ? 'rgba(255,245,228,0.18)' : 'rgba(90,72,56,0.12)';
+    ctx.fillRect(x, y, 3, 3);
+  }
+  // Glowing warm dusk windows (2x2)
+  const drawWin = (x, y, lit) => {
+    ctx.fillStyle = '#2d2624';
+    ctx.fillRect(x - 2, y - 2, 22, 28);
+    ctx.fillStyle = lit ? '#ffbe68' : '#242b38';
+    ctx.fillRect(x, y, 18, 24);
+    ctx.fillStyle = '#2d2624';
+    ctx.fillRect(x + 8, y, 2, 24);
+    ctx.fillRect(x, y + 11, 18, 2);
+  };
+  drawWin(22, 22, true);
+  drawWin(84, 22, false);
+  drawWin(22, 74, true);
+  drawWin(84, 74, true);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 export function createCheckerTexture() {
   const c = document.createElement('canvas');
   c.width = 256;

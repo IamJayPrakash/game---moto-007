@@ -1,11 +1,11 @@
 export const ROUTE_LENGTH = 12000; // 12 km continuous alpine-to-coast descent
-export const ROAD_HALF_WIDTH = 5.4; // 10.8m sweeping two-lane mountain pass
+export const ROAD_HALF_WIDTH = 5.5; // 11m sweeping two-lane mountain pass
 
 export const STAGES = [
   { name: 'Lago di Sera', start: 0, end: 2000, biome: 'lake', desc: 'High alpine water & dam overlook' },
-  { name: 'Bosco Verde', start: 2000, end: 4000, biome: 'forest', desc: 'Pine switchbacks & cool twilight shade' },
-  { name: 'San Luca', start: 4000, end: 6000, biome: 'village', desc: 'Amber ridge lamps & flowing S-bends' },
-  { name: 'Val di Rocca', start: 6000, end: 8000, biome: 'canyon', desc: 'Cliffside viaducts & rock galleries' },
+  { name: 'Bosco Verde', start: 2000, end: 4000, biome: 'forest', desc: 'Pine switchbacks & twilight shade' },
+  { name: 'San Luca', start: 4000, end: 6000, biome: 'village', desc: 'Terracotta ridge & amber streetlamps' },
+  { name: 'Val di Rocca', start: 6000, end: 8000, biome: 'canyon', desc: 'Cliffside viaducts & stone tunnel' },
   { name: 'Passo delle Aquile', start: 8000, end: 10000, biome: 'crest', desc: 'Fast summit sweepers & hairpins' },
   { name: 'Punta Stella', start: 10000, end: 12000, biome: 'coast', desc: 'Sea breeze & lighthouse finish' }
 ];
@@ -16,17 +16,20 @@ export const BIKES = [
     name: 'Verona R4',
     engineLabel: '998cc Inline-4',
     layout: 'I4',
-    color: 0xd93829,       // Corsa Red
+    exhaust: 'side',
+    color: 0xd93025,       // Corsa Red
     accent: 0xf4f4ed,      // Pearl White
-    frameColor: 0x20262e,
-    wheelRim: 0xd93829,
-    forkColor: 0xe2a84a,   // Gold Ohlins-style anodized forks
-    suitPrimary: 0x1c2128,
-    suitAccent: 0xe44432,
+    frameColor: 0x2a3038,
+    wheelRim: 0xe63b2e,
+    forkColor: 0xe5ac4c,
+    suitPrimary: 0x1b1f26,
+    suitAccent: 0xe03a2d,
     helmetColor: 0xf4f4ed,
-    helmetVisor: 0x111722,
+    helmetVisor: 0x121926,
+    metalness: 0.42,
+    roughness: 0.22,
     number: '47',
-    maxSpeedKmh: 308,
+    maxSpeedKmh: 310,
     redlineRpm: 16000,
     basePitch: 1.0,
     accel: 1.0,
@@ -45,17 +48,20 @@ export const BIKES = [
     name: 'Furia V4R',
     engineLabel: '1103cc V4 Desmo',
     layout: 'V4',
-    color: 0x1d232d,       // Midnight Carbon
+    exhaust: 'undertail',
+    color: 0x202630,       // Satin Carbon
     accent: 0xf4a34c,      // Amber Gold
-    frameColor: 0x151920,
+    frameColor: 0x1a1e26,
     wheelRim: 0xf4a34c,
-    forkColor: 0xf0b857,
-    suitPrimary: 0x15181e,
+    forkColor: 0xf0ba5a,
+    suitPrimary: 0x171a21,
     suitAccent: 0xf4a34c,
-    helmetColor: 0x181c24,
-    helmetVisor: 0xd68928,
+    helmetColor: 0x1e222b,
+    helmetVisor: 0xdf902b,
+    metalness: 0.55,
+    roughness: 0.28,
     number: '11',
-    maxSpeedKmh: 326,
+    maxSpeedKmh: 328,
     redlineRpm: 16500,
     basePitch: 0.86,
     accel: 1.08,
@@ -74,20 +80,23 @@ export const BIKES = [
     name: 'Saetta 880',
     engineLabel: '888cc Triple',
     layout: 'I3',
-    color: 0x14828c,       // Alpine Teal
-    accent: 0xe6edf0,      // Brushed Silver
-    frameColor: 0x262d36,
-    wheelRim: 0x4fd2dc,
-    forkColor: 0xcbd5df,
-    suitPrimary: 0x18252b,
+    exhaust: 'side',
+    color: 0x128996,       // Alpine Teal
+    accent: 0xe6eef2,      // Brushed Silver
+    frameColor: 0x2f3742,
+    wheelRim: 0x45d6e2,
+    forkColor: 0xd0d9e3,
+    suitPrimary: 0x17242a,
     suitAccent: 0x3ecad4,
-    helmetColor: 0x15909b,
-    helmetVisor: 0x111820,
+    helmetColor: 0x1594a1,
+    helmetVisor: 0x111924,
+    metalness: 0.45,
+    roughness: 0.22,
     number: '82',
-    maxSpeedKmh: 296,
-    redlineRpm: 15000,
+    maxSpeedKmh: 298,
+    redlineRpm: 15200,
     basePitch: 1.14,
-    accel: 0.96,
+    accel: 0.97,
     grip: 1.12,
     leanMaxDeg: 57,
     turnRate: 1.12,
@@ -97,6 +106,102 @@ export const BIKES = [
     statSpeed: 76,
     statAccel: 83,
     statHandling: 97
+  },
+  {
+    id: 3,
+    name: 'Lampo ZX10',
+    engineLabel: '998cc Screamer I4',
+    layout: 'I4',
+    exhaust: 'side',
+    color: 0x1eb04a,       // Viper Green
+    accent: 0x191d24,      // Carbon Black
+    frameColor: 0x21262e,
+    wheelRim: 0x2ee060,
+    forkColor: 0xd9a84a,
+    suitPrimary: 0x151920,
+    suitAccent: 0x24c756,
+    helmetColor: 0x19a846,
+    helmetVisor: 0x111820,
+    metalness: 0.38,
+    roughness: 0.22,
+    number: '29',
+    maxSpeedKmh: 318,
+    redlineRpm: 16200,
+    basePitch: 1.06,
+    accel: 1.11,
+    grip: 0.98,
+    leanMaxDeg: 54,
+    turnRate: 1.0,
+    brake: 1.02,
+    gearRatios: [2.62, 1.98, 1.58, 1.32, 1.14, 1.00],
+    finalDrive: 2.40,
+    statSpeed: 90,
+    statAccel: 97,
+    statHandling: 84
+  },
+  {
+    id: 4,
+    name: 'Azzurra M1',
+    engineLabel: '1000cc Crossplane',
+    layout: 'V4',
+    exhaust: 'side',
+    color: 0x1e58d8,       // Racing Cobalt
+    accent: 0xede636,      // Fluo Yellow
+    frameColor: 0x28303c,
+    wheelRim: 0xede636,
+    forkColor: 0xe5b14c,
+    suitPrimary: 0x15223c,
+    suitAccent: 0xede636,
+    helmetColor: 0x1f5cd8,
+    helmetVisor: 0x101824,
+    metalness: 0.44,
+    roughness: 0.20,
+    number: '46',
+    maxSpeedKmh: 306,
+    redlineRpm: 15800,
+    basePitch: 0.94,
+    accel: 1.01,
+    grip: 1.10,
+    leanMaxDeg: 56,
+    turnRate: 1.09,
+    brake: 1.06,
+    gearRatios: [2.54, 1.92, 1.55, 1.31, 1.14, 1.02],
+    finalDrive: 2.38,
+    statSpeed: 82,
+    statAccel: 87,
+    statHandling: 95
+  },
+  {
+    id: 5,
+    name: 'Bianca GP25',
+    engineLabel: '1000cc Factory V4',
+    layout: 'V4',
+    exhaust: 'undertail',
+    color: 0xe9ecf2,       // Pearl Titanium
+    accent: 0xff5a1f,      // Sunset Orange
+    frameColor: 0x252b34,
+    wheelRim: 0xff5a1f,
+    forkColor: 0xf2b44f,
+    suitPrimary: 0xe5e8ef,
+    suitAccent: 0xff5a1f,
+    helmetColor: 0xff5a1f,
+    helmetVisor: 0x121822,
+    metalness: 0.48,
+    roughness: 0.20,
+    number: '1',
+    maxSpeedKmh: 324,
+    redlineRpm: 16500,
+    basePitch: 0.90,
+    accel: 1.07,
+    grip: 1.06,
+    leanMaxDeg: 55,
+    turnRate: 1.06,
+    brake: 1.08,
+    gearRatios: [2.50, 1.90, 1.52, 1.28, 1.12, 0.99],
+    finalDrive: 2.33,
+    statSpeed: 93,
+    statAccel: 93,
+    statHandling: 92
   }
 ];
 
@@ -111,21 +216,20 @@ export const RIVAL_LIVERIES = [
 export const SKY_PRESETS = {
   dusk: {
     label: 'Dusk',
-    top: '#101830',
-    mid: '#3b3c63',
-    horizon: '#df7b4d',
-    ground: '#262129',
-    fogColor: '#4c4257',
-    fogDensity: 0.00185,
-    sunColor: '#ffbe82',
+    top: '#0f1730',
+    mid: '#3b3c68',
+    horizon: '#df7d4f',
+    ground: '#26212a',
+    fogColor: '#56475c',
+    fogDensity: 0.0017,
+    sunColor: '#ffc288',
     sunDir: [-0.62, 0.145, -0.77],
-    sunIntensity: 1.85,
-    hemiSky: '#6876aa',
-    hemiGround: '#4a332a',
-    hemiIntensity: 1.15,
+    sunIntensity: 2.15,
+    hemiSky: '#7d90cc',
+    hemiGround: '#604538',
+    hemiIntensity: 1.45,
     starStrength: 0.55,
-    lampGlow: 1.0,
-    ambientTint: '#1a2030'
+    lampGlow: 1.0
   },
   golden: {
     label: 'Golden',
@@ -133,35 +237,33 @@ export const SKY_PRESETS = {
     mid: '#6a7ca8',
     horizon: '#f3b16c',
     ground: '#3c342e',
-    fogColor: '#8d7d82',
-    fogDensity: 0.00145,
+    fogColor: '#907f82',
+    fogDensity: 0.00135,
     sunColor: '#ffe0aa',
     sunDir: [-0.72, 0.28, -0.63],
-    sunIntensity: 2.25,
-    hemiSky: '#98b4dc',
-    hemiGround: '#6b533e',
-    hemiIntensity: 1.25,
-    starStrength: 0.05,
-    lampGlow: 0.45,
-    ambientTint: '#2a2824'
+    sunIntensity: 2.45,
+    hemiSky: '#a4bce4',
+    hemiGround: '#755a45',
+    hemiIntensity: 1.5,
+    starStrength: 0.04,
+    lampGlow: 0.45
   },
   night: {
     label: 'Night',
     top: '#050814',
-    mid: '#101933',
-    horizon: '#28365b',
+    mid: '#101a36',
+    horizon: '#2a3960',
     ground: '#0b0d14',
-    fogColor: '#12192e',
-    fogDensity: 0.00235,
-    sunColor: '#7ea2db',
+    fogColor: '#151d34',
+    fogDensity: 0.0022,
+    sunColor: '#8cb0e6',
     sunDir: [-0.45, 0.32, -0.83],
-    sunIntensity: 0.65,
-    hemiSky: '#2f4575',
-    hemiGround: '#1a1a22',
-    hemiIntensity: 0.68,
+    sunIntensity: 0.9,
+    hemiSky: '#3d5894',
+    hemiGround: '#24232d',
+    hemiIntensity: 0.95,
     starStrength: 1.0,
-    lampGlow: 1.35,
-    ambientTint: '#080b12'
+    lampGlow: 1.35
   }
 };
 
@@ -171,34 +273,22 @@ export const QUALITY_PRESETS = {
     maxDpr: 1.0,
     viewAhead: 360,
     viewBehind: 70,
-    treeStep: 18,
-    lampStep: 52,
-    rockStep: 28,
-    terrainWidthSteps: 10,
     shadows: false,
     antialias: false
   },
   balanced: {
     label: 'Balanced',
-    maxDpr: 1.35,
-    viewAhead: 500,
+    maxDpr: 1.3,
+    viewAhead: 520,
     viewBehind: 90,
-    treeStep: 11,
-    lampStep: 42,
-    rockStep: 18,
-    terrainWidthSteps: 14,
     shadows: false,
     antialias: true
   },
   high: {
     label: 'High',
     maxDpr: 2.0,
-    viewAhead: 650,
+    viewAhead: 680,
     viewBehind: 110,
-    treeStep: 7.5,
-    lampStep: 36,
-    rockStep: 13,
-    terrainWidthSteps: 18,
     shadows: true,
     antialias: true
   }
@@ -212,14 +302,14 @@ export const MODES = {
 
 export const DEFAULT_SETTINGS = {
   quality: 'balanced',
-  fpsLimit: 60, // 30, 60, 0 (display)
-  units: 'kmh', // 'kmh' | 'mph'
-  transmission: 'auto', // 'auto' | 'manual'
+  fpsLimit: 60,
+  units: 'kmh',
+  transmission: 'auto',
   sky: 'dusk',
   sound: true,
   music: true,
   steerSensitivity: 1.0,
-  touchMode: 'auto', // 'auto' | 'on' | 'off'
+  touchMode: 'auto',
   bikeId: 0,
   mode: 'race'
 };
@@ -230,8 +320,7 @@ export function loadSettings() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw);
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -240,9 +329,7 @@ export function loadSettings() {
 export function saveSettings(settings) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // Ignore quota or private-mode restrictions
-  }
+  } catch { /* ignore */ }
 }
 
 const BEST_TIME_KEY = 'moto_passo_sera_best_v1';
@@ -250,8 +337,7 @@ const BEST_TIME_KEY = 'moto_passo_sera_best_v1';
 export function loadBestRecord(bikeId) {
   try {
     const raw = localStorage.getItem(`${BEST_TIME_KEY}_${bikeId}`);
-    if (!raw) return null;
-    return JSON.parse(raw);
+    return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
@@ -259,13 +345,8 @@ export function loadBestRecord(bikeId) {
 
 export function saveBestRecord(bikeId, timeSec, ghostSamples) {
   try {
-    localStorage.setItem(
-      `${BEST_TIME_KEY}_${bikeId}`,
-      JSON.stringify({ time: timeSec, ghost: ghostSamples })
-    );
-  } catch {
-    // Ignore storage overflow
-  }
+    localStorage.setItem(`${BEST_TIME_KEY}_${bikeId}`, JSON.stringify({ time: timeSec, ghost: ghostSamples }));
+  } catch { /* ignore */ }
 }
 
 export function formatTime(seconds) {

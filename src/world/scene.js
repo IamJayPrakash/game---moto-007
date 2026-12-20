@@ -6,7 +6,8 @@ import {
   createGlowTexture,
   createChevronTexture,
   createBannerTexture,
-  createCheckerTexture
+  createCheckerTexture,
+  createVillaWallTexture
 } from './textures.js';
 
 function seeded(n) {
@@ -61,6 +62,12 @@ export class WorldScene {
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
+
+    // Subtle cool twilight rim light so sculpted bike fairings & rider pop on the shaded side!
+    this.rim = new THREE.DirectionalLight(0x88b0ff, 0.72);
+    this.rim.position.set(50, 28, 60);
+    this.scene.add(this.rim);
+    this.scene.add(this.rim.target);
   }
 
   _initSky() {
@@ -532,15 +539,22 @@ export class WorldScene {
     const dummy = new THREE.Object3D();
     const glowTex = createGlowTexture('rgba(255,222,168,1)', 'rgba(255,152,65,0.48)');
 
-    // 1. Alpine Pines (two stacked low-poly cones + dark trunk — super crisp, zero alpha cost)
-    const pineMatrices = [];
+    // 1. Multi-tier Alpine Pines, Mediterranean Cypresses, Italian Villas, Tunnel & Delineators
+    const pineBotMatrices = [];
+    const pineMidMatrices = [];
+    const pineTopMatrices = [];
     const pineTrunkMatrices = [];
     const cypressMatrices = [];
     const rockMatrices = [];
     const postMatrices = [];
+    const reflectorMatrices = [];
     const lampMatrices = [];
     const lampGlowPositions = [];
     const chevronMatrices = [];
+    const houseWallMatrices = [];
+    const houseRoofMatrices = [];
+    const tunnelGlowPositions = [];
+    const distantLightPositions = [];
 
     const hw = ROAD_HALF_WIDTH;
     for (let i = 0; i < this.route.count; i += 2) {
@@ -551,28 +565,41 @@ export class WorldScene {
       const heading = this.route.heading[i];
       const curv = this.route.curv[i];
 
-      // Guardrail posts every 8m
+      // Guardrail posts + reflective cat-eye tabs every 8m
       for (const side of [-1, 1]) {
-        dummy.position.set(px + rx * (hw + 0.88) * side, py + 0.36, pz + rz * (hw + 0.88) * side);
+        const wx = px + rx * (hw + 0.88) * side;
+        const wz = pz + rz * (hw + 0.88) * side;
+        dummy.position.set(wx, py + 0.36, wz);
         dummy.rotation.set(0, heading, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         postMatrices.push(dummy.matrix.clone());
+
+        if (i % 4 === 0) {
+          dummy.position.set(px + rx * (hw + 0.82) * side, py + 0.82, pz + rz * (hw + 0.82) * side);
+          dummy.updateMatrix();
+          reflectorMatrices.push(dummy.matrix.clone());
+        }
       }
 
       // Curve warning chevrons on outside of sharp bends
-      if (Math.abs(curv) > 0.0033 && i % 4 === 0) {
+      if (Math.abs(curv) > 0.0031 && i % 4 === 0) {
         const outside = curv > 0 ? 1 : -1;
-        dummy.position.set(px + rx * (hw + 1.5) * outside, py + 1.15, pz + rz * (hw + 1.5) * outside);
+        dummy.position.set(px + rx * (hw + 1.55) * outside, py + 1.18, pz + rz * (hw + 1.55) * outside);
         dummy.rotation.set(0, heading + (outside > 0 ? -0.15 : Math.PI + 0.15), 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         chevronMatrices.push(dummy.matrix.clone());
       }
 
+      // Val di Rocca stone tunnel gallery warm ceiling light points
+      if (s >= 6850 && s <= 7250 && i % 6 === 0) {
+        tunnelGlowPositions.push(new THREE.Vector3(px, py + 6.4, pz));
+      }
+
       // Roadside dusk streetlamps (denser in San Luca & Punta Stella)
       const lampEvery = stageIdx === 2 || stageIdx === 5 ? 8 : 14;
-      if (i % lampEvery === 0 && s > 60 && s < this.route.length - 60) {
+      if (i % lampEvery === 0 && s > 60 && s < this.route.length - 60 && (s < 6840 || s > 7260)) {
         const side = (i / lampEvery) % 2 === 0 ? -1 : 1;
         const lx = px + rx * (hw + 1.35) * side;
         const lz = pz + rz * (hw + 1.35) * side;
@@ -584,45 +611,89 @@ export class WorldScene {
         lampGlowPositions.push(new THREE.Vector3(lx - rx * 1.1 * side, py + 6.1, lz - rz * 1.1 * side));
       }
 
-      // Trees & Cypresses along both flanks
-      const treeDensity = stageIdx === 1 ? 0.92 : stageIdx === 3 ? 0.25 : stageIdx === 5 ? 0.55 : 0.65;
-      for (const side of [-1, 1]) {
-        const r = seeded(i * 3.1 + side * 19.7);
-        if (r > treeDensity) continue;
-        const dist = hw + 8.5 + seeded(i * 5.7 + side * 7.3) * 32;
+      // Italian hillside houses in San Luca (stage 2) & Punta Stella (stage 5)
+      if ((stageIdx === 2 || stageIdx === 5) && i % 10 === 0) {
+        const side = seeded(i * 4.7) > 0.4 ? 1 : -1;
+        const dist = hw + 14 + seeded(i * 7.3) * 18;
+        const dOff = dist - hw;
         const wx = px + rx * dist * side;
         const wz = pz + rz * dist * side;
-        // Approximate terrain height to plant firmly
         let wy = py;
-        const dOff = dist - hw;
-        if (stageIdx === 3) wy += Math.pow(dOff * 0.11, 1.35) * 7.5;
-        else if (stageIdx === 5) wy += side < 0 ? Math.pow(dOff * 0.075, 1.2) * 5.0 : -Math.min(dOff * 0.45, Math.max(0, py - 4));
-        else if (side < 0) wy += Math.pow(dOff * 0.095, 1.3) * 6.0;
-        else wy -= Math.pow(dOff * 0.08, 1.22) * 4.4;
+        if (stageIdx === 5) wy += side < 0 ? Math.pow(dOff * 0.075, 1.2) * 5.0 : -Math.min(dOff * 0.45, Math.max(0, py - 5));
+        else wy += side < 0 ? Math.pow(dOff * 0.095, 1.25) * 5.2 : -Math.pow(dOff * 0.08, 1.2) * 4.2;
 
-        const sc = 0.8 + seeded(i * 8.3 + side * 3.1) * 0.95;
-        if (stageIdx === 2 || stageIdx === 5) {
-          dummy.position.set(wx, wy + 3.6 * sc, wz);
-          dummy.rotation.set(0, r * Math.PI * 2, 0);
-          dummy.scale.set(sc * 0.85, sc * 1.25, sc * 0.85);
-          dummy.updateMatrix();
-          cypressMatrices.push(dummy.matrix.clone());
-        } else {
-          dummy.position.set(wx, wy + 4.4 * sc, wz);
-          dummy.rotation.set(0, r * Math.PI * 2, 0);
-          dummy.scale.set(sc, sc, sc);
-          dummy.updateMatrix();
-          pineMatrices.push(dummy.matrix.clone());
+        const wScale = 1.0 + seeded(i * 9.3) * 0.65;
+        const hScale = 0.85 + seeded(i * 2.9) * 0.7;
+        const hy = wy + 3.2 * hScale;
+        dummy.position.set(wx, hy, wz);
+        dummy.rotation.set(0, heading + (seeded(i * 1.9) - 0.5) * 0.4, 0);
+        dummy.scale.set(wScale, hScale, wScale);
+        dummy.updateMatrix();
+        houseWallMatrices.push(dummy.matrix.clone());
 
-          dummy.position.set(wx, wy + 1.1 * sc, wz);
-          dummy.scale.set(sc, sc, sc);
-          dummy.updateMatrix();
-          pineTrunkMatrices.push(dummy.matrix.clone());
+        dummy.position.set(wx, hy + 3.8 * hScale, wz);
+        dummy.scale.set(wScale * 1.08, hScale * 0.65, wScale * 1.08);
+        dummy.updateMatrix();
+        houseRoofMatrices.push(dummy.matrix.clone());
+      }
+
+      // Distant warm twinkling town lights in valley & coastline
+      if (i % 6 === 0 && (stageIdx === 2 || stageIdx === 4 || stageIdx === 5)) {
+        const dist = 65 + seeded(i * 3.9) * 110;
+        const wx = px + rx * dist;
+        const wz = pz + rz * dist;
+        distantLightPositions.push(new THREE.Vector3(wx, Math.max(this.route.seaY + 4, py - 24 - seeded(i * 8.1) * 35), wz));
+      }
+
+      // Trees & Cypresses along both flanks (outside tunnel)
+      if (s < 6840 || s > 7260) {
+        const treeDensity = stageIdx === 1 ? 0.92 : stageIdx === 3 ? 0.25 : stageIdx === 5 ? 0.55 : 0.65;
+        for (const side of [-1, 1]) {
+          const r = seeded(i * 3.1 + side * 19.7);
+          if (r > treeDensity) continue;
+          const dist = hw + 8.5 + seeded(i * 5.7 + side * 7.3) * 32;
+          const wx = px + rx * dist * side;
+          const wz = pz + rz * dist * side;
+          let wy = py;
+          const dOff = dist - hw;
+          if (stageIdx === 3) wy += Math.pow(dOff * 0.11, 1.35) * 7.5;
+          else if (stageIdx === 5) wy += side < 0 ? Math.pow(dOff * 0.075, 1.2) * 5.0 : -Math.min(dOff * 0.45, Math.max(0, py - 4));
+          else if (side < 0) wy += Math.pow(dOff * 0.095, 1.3) * 6.0;
+          else wy -= Math.pow(dOff * 0.08, 1.22) * 4.4;
+
+          const sc = 0.78 + seeded(i * 8.3 + side * 3.1) * 0.95;
+          if (stageIdx === 2 || stageIdx === 5) {
+            dummy.position.set(wx, wy + 4.0 * sc, wz);
+            dummy.rotation.set(0, r * Math.PI * 2, 0);
+            dummy.scale.set(sc * 0.8, sc * 1.4, sc * 0.8);
+            dummy.updateMatrix();
+            cypressMatrices.push(dummy.matrix.clone());
+          } else {
+            dummy.rotation.set(0, r * Math.PI * 2, 0);
+            // Trunk
+            dummy.position.set(wx, wy + 1.0 * sc, wz);
+            dummy.scale.set(sc, sc, sc);
+            dummy.updateMatrix();
+            pineTrunkMatrices.push(dummy.matrix.clone());
+            // 3 tiered organic bough skirts
+            dummy.position.set(wx, wy + 2.8 * sc, wz);
+            dummy.scale.set(sc * 1.05, sc * 0.85, sc * 1.05);
+            dummy.updateMatrix();
+            pineBotMatrices.push(dummy.matrix.clone());
+            dummy.position.set(wx, wy + 4.7 * sc, wz);
+            dummy.scale.set(sc * 0.82, sc * 0.78, sc * 0.82);
+            dummy.updateMatrix();
+            pineMidMatrices.push(dummy.matrix.clone());
+            dummy.position.set(wx, wy + 6.4 * sc, wz);
+            dummy.scale.set(sc * 0.56, sc * 0.72, sc * 0.56);
+            dummy.updateMatrix();
+            pineTopMatrices.push(dummy.matrix.clone());
+          }
         }
       }
 
       // Rocks & cliffs on inner slope / canyon
-      if (i % 4 === 0) {
+      if (i % 4 === 0 && (s < 6840 || s > 7260)) {
         const r = seeded(i * 11.7);
         if (r < (stageIdx === 3 ? 0.9 : 0.48)) {
           const side = stageIdx === 3 ? (seeded(i * 13.1) > 0.5 ? 1 : -1) : -1;
@@ -630,11 +701,11 @@ export class WorldScene {
           const wx = px + rx * dist * side;
           const wz = pz + rz * dist * side;
           const dOff = dist - hw;
-          const wy = py + Math.pow(dOff * 0.095, 1.25) * 5.2;
+          const wy = py + Math.pow(dOff * 0.095, 1.3) * 4.5 - 1.4;
           const sx = 1.6 + seeded(i * 2.7) * 3.8;
           const sy = 1.1 + seeded(i * 4.3) * 2.8;
           const sz = 1.6 + seeded(i * 9.1) * 3.4;
-          dummy.position.set(wx, wy + sy * 0.3, wz);
+          dummy.position.set(wx, wy, wz);
           dummy.rotation.set(seeded(i) * 0.5, seeded(i * 2) * 3.1, seeded(i * 3) * 0.4);
           dummy.scale.set(sx, sy, sz);
           dummy.updateMatrix();
@@ -653,39 +724,87 @@ export class WorldScene {
       return m;
     };
 
-    // Guardrail posts
+    // Guardrail posts + glowing amber/red delineator tabs
     makeInst(
       new THREE.BoxGeometry(0.11, 0.78, 0.11),
-      new THREE.MeshStandardMaterial({ color: 0x626b75, roughness: 0.65, metalness: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: 0x67707a, roughness: 0.65, metalness: 0.5 }),
       postMatrices
     );
-
-    // Pines
-    const pineGeo = new THREE.ConeGeometry(2.6, 6.8, 6);
     makeInst(
-      pineGeo,
-      new THREE.MeshStandardMaterial({ color: 0x263f2e, roughness: 0.92 }),
-      pineMatrices
-    );
-    makeInst(
-      new THREE.CylinderGeometry(0.28, 0.42, 2.4, 5),
-      new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.95 }),
-      pineTrunkMatrices
+      new THREE.BoxGeometry(0.16, 0.12, 0.06),
+      new THREE.MeshBasicMaterial({ color: 0xf4a34c }),
+      reflectorMatrices
     );
 
-    // Mediterranean Cypresses
+    // 3-tier organic Alpine Pines
+    makeInst(new THREE.ConeGeometry(2.8, 3.6, 7), new THREE.MeshStandardMaterial({ color: 0x1f3626, roughness: 0.94 }), pineBotMatrices);
+    makeInst(new THREE.ConeGeometry(2.5, 3.4, 7), new THREE.MeshStandardMaterial({ color: 0x26422e, roughness: 0.92 }), pineMidMatrices);
+    makeInst(new THREE.ConeGeometry(2.2, 3.2, 7), new THREE.MeshStandardMaterial({ color: 0x315238, roughness: 0.90 }), pineTopMatrices);
+    makeInst(new THREE.CylinderGeometry(0.24, 0.40, 2.4, 5), new THREE.MeshStandardMaterial({ color: 0x3e2d22, roughness: 0.95 }), pineTrunkMatrices);
+
+    // Organic Mediterranean Cypresses (smooth spindle silhouette)
     if (cypressMatrices.length) {
       makeInst(
-        new THREE.ConeGeometry(1.15, 7.8, 6),
-        new THREE.MeshStandardMaterial({ color: 0x2d432a, roughness: 0.9 }),
+        new THREE.CapsuleGeometry(0.95, 4.4, 5, 7),
+        new THREE.MeshStandardMaterial({ color: 0x294028, roughness: 0.92 }),
         cypressMatrices
       );
     }
 
-    // Alpine rocks
+    // Italian hillside villas (warm stucco walls + glowing windows + pitched terracotta roofs!)
+    if (houseWallMatrices.length) {
+      const villaTex = createVillaWallTexture();
+      makeInst(
+        new THREE.BoxGeometry(6.8, 6.4, 6.2),
+        new THREE.MeshStandardMaterial({ map: villaTex, roughness: 0.88 }),
+        houseWallMatrices
+      );
+      makeInst(
+        new THREE.ConeGeometry(5.6, 3.2, 4),
+        new THREE.MeshStandardMaterial({ color: 0x9b4c32, roughness: 0.85 }),
+        houseRoofMatrices
+      );
+    }
+
+    // Val di Rocca stone tunnel gallery arch shell
+    const tPos = [];
+    const tIdx = [];
+    const tR = ROAD_HALF_WIDTH + 1.4;
+    const segs = 10;
+    const iT0 = Math.floor(6850 / this.route.step);
+    const iT1 = Math.floor(7250 / this.route.step);
+    for (let i = iT0; i <= iT1; i += 2) {
+      const px = this.route.px[i], py = this.route.py[i], pz = this.route.pz[i];
+      const rx = this.route.rx[i], rz = this.route.rz[i];
+      for (let k = 0; k <= segs; k++) {
+        const ang = (k / segs) * Math.PI;
+        const offX = -Math.cos(ang) * tR;
+        const offY = Math.sin(ang) * 6.9;
+        tPos.push(px + rx * offX, py + offY, pz + rz * offX);
+      }
+      if (i + 2 <= iT1) {
+        const row0 = ((i - iT0) / 2) * (segs + 1);
+        const row1 = row0 + (segs + 1);
+        for (let k = 0; k < segs; k++) {
+          tIdx.push(row0 + k, row1 + k, row0 + k + 1);
+          tIdx.push(row0 + k + 1, row1 + k, row1 + k + 1);
+        }
+      }
+    }
+    const tunGeo = new THREE.BufferGeometry();
+    tunGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+    tunGeo.setIndex(tIdx);
+    tunGeo.computeVertexNormals();
+    const tunMesh = new THREE.Mesh(
+      tunGeo,
+      new THREE.MeshStandardMaterial({ color: 0x3b383d, roughness: 0.94, side: THREE.DoubleSide })
+    );
+    this.scene.add(tunMesh);
+
+    // Alpine rocks (higher-detail faceted boulders)
     makeInst(
-      new THREE.DodecahedronGeometry(1.0, 0),
-      new THREE.MeshStandardMaterial({ color: 0x5c5b5d, roughness: 0.94, flatShading: true }),
+      new THREE.IcosahedronGeometry(1.0, 1),
+      new THREE.MeshStandardMaterial({ color: 0x676468, roughness: 0.94, flatShading: true }),
       rockMatrices
     );
 
@@ -705,13 +824,16 @@ export class WorldScene {
         new THREE.MeshStandardMaterial({ color: 0x252b34, roughness: 0.55, metalness: 0.6 }),
         lampMatrices
       );
+    }
 
-      // Single merged Points cloud for ALL warm streetlamp halos = 1 draw call for hundreds of dusk lights!
-      const gPos = new Float32Array(lampGlowPositions.length * 3);
-      for (let i = 0; i < lampGlowPositions.length; i++) {
-        gPos[i * 3] = lampGlowPositions[i].x;
-        gPos[i * 3 + 1] = lampGlowPositions[i].y;
-        gPos[i * 3 + 2] = lampGlowPositions[i].z;
+    // Combined warm halo lights (streetlamps + tunnel ceiling + distant valley/coast village lights)
+    const allGlows = [...lampGlowPositions, ...tunnelGlowPositions];
+    if (allGlows.length) {
+      const gPos = new Float32Array(allGlows.length * 3);
+      for (let i = 0; i < allGlows.length; i++) {
+        gPos[i * 3] = allGlows[i].x;
+        gPos[i * 3 + 1] = allGlows[i].y;
+        gPos[i * 3 + 2] = allGlows[i].z;
       }
       const pGeo = new THREE.BufferGeometry();
       pGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
@@ -727,6 +849,29 @@ export class WorldScene {
       this.lampPoints = new THREE.Points(pGeo, this.lampGlowMat);
       this.lampPoints.frustumCulled = false;
       this.scene.add(this.lampPoints);
+    }
+    if (distantLightPositions.length) {
+      const dPos = new Float32Array(distantLightPositions.length * 3);
+      for (let i = 0; i < distantLightPositions.length; i++) {
+        dPos[i * 3] = distantLightPositions[i].x;
+        dPos[i * 3 + 1] = distantLightPositions[i].y;
+        dPos[i * 3 + 2] = distantLightPositions[i].z;
+      }
+      const dGeo = new THREE.BufferGeometry();
+      dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+      const dPts = new THREE.Points(
+        dGeo,
+        new THREE.PointsMaterial({
+          map: glowTex,
+          size: 5.5,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        })
+      );
+      dPts.frustumCulled = false;
+      this.scene.add(dPts);
     }
   }
 
@@ -837,10 +982,12 @@ export class WorldScene {
     this.sky.position.copy(camera.position);
     this.mountainGroup.position.set(camera.position.x, playerPos.y - 12, camera.position.z);
 
-    // Follow player with directional key light
+    // Follow player with directional key + cool rim light
     const sd = this.skyUniforms.uSunDir.value;
     this.sun.position.set(playerPos.x + sd.x * 90, playerPos.y + sd.y * 90 + 25, playerPos.z + sd.z * 90);
     this.sun.target.position.copy(playerPos);
+    this.rim.position.set(playerPos.x - sd.x * 45, playerPos.y + 18, playerPos.z - sd.z * 45);
+    this.rim.target.position.copy(playerPos);
 
     // Lighthouse sweep
     if (this.lighthouseBeam) {

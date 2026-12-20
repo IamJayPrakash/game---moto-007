@@ -30,7 +30,8 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-let currentDpr = Math.min(window.devicePixelRatio || 1, initialQ.maxDpr);
+const isMobile = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 760;
+let currentDpr = Math.min(window.devicePixelRatio || 1, isMobile ? Math.min(1.2, initialQ.maxDpr) : initialQ.maxDpr);
 renderer.setPixelRatio(currentDpr);
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
@@ -366,16 +367,16 @@ function updateGhost() {
 
 function updateCamera(dt, time) {
   if (state === 'title') {
-    // Cinematic front-3/4 dusk orbit so you admire the winglets, headlights, forks & rider!
-    const a = time * 0.20 + 2.38;
-    const dist = 3.85;
+    // Cinematic side-3/4 dusk showcase showing rider posture, sculpted fairings, winglets & wheels!
+    const a = time * 0.16 + 1.88;
+    const dist = 3.65;
     const cx = bike.worldX + Math.sin(a) * dist;
     const cz = bike.worldZ + Math.cos(a) * dist;
-    const cy = bike.worldY + 1.38 + Math.sin(time * 0.35) * 0.14;
+    const cy = bike.worldY + 1.18 + Math.sin(time * 0.35) * 0.10;
     camera.up.set(0, 1, 0);
     camera.position.set(cx, cy, cz);
-    camera.lookAt(bike.worldX, bike.worldY + 0.68, bike.worldZ - 0.12);
-    camera.fov = 46;
+    camera.lookAt(bike.worldX, bike.worldY + 0.72, bike.worldZ - 0.05);
+    camera.fov = 45;
     camera.updateProjectionMatrix();
     playerRig.riderPivot.visible = true;
     return;
