@@ -29,6 +29,7 @@ export class HUD {
     this.elSoundBtn = document.getElementById('soundBtn');
     this.elMusicBtn = document.getElementById('musicBtn');
     this.elMusicPill = document.getElementById('musicPill');
+    this.elFmBtn = document.getElementById('fmBtn');
     this.elTrackName = document.getElementById('trackName');
     this.elFps = document.getElementById('fpsBadge');
 
@@ -128,10 +129,11 @@ export class HUD {
     }
   }
 
-  syncSettings(settings, camLabel, trackName) {
+  syncSettings(settings, camLabel, trackName, fmMode = false) {
     this.elSoundBtn.setAttribute('aria-pressed', String(settings.sound));
     this.elMusicBtn.setAttribute('aria-pressed', String(settings.music));
     if (this.elMusicPill) this.elMusicPill.setAttribute('aria-pressed', String(settings.music));
+    if (this.elFmBtn) this.elFmBtn.setAttribute('aria-pressed', String(fmMode));
     if (this.elTrackName && trackName) this.elTrackName.textContent = settings.music ? trackName : `${trackName} · Muted`;
     this.elUnits.textContent = settings.units === 'mph' ? 'mph' : 'km/h';
     this.elGearMode.textContent = settings.transmission === 'manual' ? 'MAN' : 'AUTO';

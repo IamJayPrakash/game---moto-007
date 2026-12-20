@@ -532,6 +532,8 @@ export const DEFAULT_SETTINGS = {
   sky: 'dusk',
   sound: true,
   music: true,
+  sfxVolume: 0.78,
+  musicVolume: 0.72,
   steerSensitivity: 1.0,
   touchMode: 'auto',
   bikeId: 0,

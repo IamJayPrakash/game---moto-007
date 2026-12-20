@@ -44,6 +44,9 @@ const world = new WorldScene(renderer, route, settings);
 const audio = new MotoAudio();
 audio.setEnabled(settings.sound);
 audio.setMusicEnabled(settings.music);
+audio.onTrackChange = (name, _on, fmMode) => {
+  hud.syncSettings(settings, CAM_NAMES[camIndex], name, Boolean(fmMode ?? audio.fmMode));
+};
 
 // Player bike state
 let playerSpec = BIKES[settings.bikeId] || BIKES[0];
@@ -151,7 +154,7 @@ function startRun() {
   hud.hideOverlay();
   hud.showHUD(true);
   hud.toggleMap(false);
-  hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
+  hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
   hud.lastStage = -1;
 
   if (settings.mode === 'free' || settings.mode === 'traffic') {
@@ -177,7 +180,7 @@ function goHome() {
 
 function cycleCamera() {
   camIndex = (camIndex + 1) % CAM_NAMES.length;
-  hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
+  hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
   // Hide rider helmet/torso inside onboard cam so view through windscreen is crystal clear!
   playerRig.riderPivot.visible = camIndex !== 1;
 }
@@ -213,12 +216,24 @@ const hud = new HUD(route, {
       settings.sound = !settings.sound;
       audio.setEnabled(settings.sound);
       saveSettings(settings);
-      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
+      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
     } else if (act === 'music') {
       settings.music = !settings.music;
       audio.setMusicEnabled(settings.music);
       saveSettings(settings);
-      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
+      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
+    } else if (act === 'fmToggle') {
+      audio.toggleFM().then((res) => {
+        if (res.ok) {
+          settings.music = true;
+          saveSettings(settings);
+          hud.setSignal(res.mode === 'fm' ? `LIVE: ${res.name}` : 'BUILT-IN MUSIC');
+        } else {
+          hud.setSignal('FM UNAVAILABLE — USING MUSIC');
+        }
+        signalTimer = 1.8;
+        hud.syncSettings(settings, CAM_NAMES[camIndex], res.name, audio.fmMode);
+      });
     } else if (act === 'nextTrack') {
       const tr = audio.nextTrack();
       if (!settings.music) {
@@ -226,7 +241,7 @@ const hud = new HUD(route, {
         audio.setMusicEnabled(true);
         saveSettings(settings);
       }
-      hud.syncSettings(settings, CAM_NAMES[camIndex], tr.name);
+      hud.syncSettings(settings, CAM_NAMES[camIndex], tr.name, audio.fmMode);
     } else if (act === 'loadMusic') {
       document.getElementById('musicFileInput')?.click();
     } else if (act === 'boost') {
@@ -260,7 +275,7 @@ const hud = new HUD(route, {
       renderer.setPixelRatio(currentDpr);
       renderer.setSize(window.innerWidth, window.innerHeight, false);
     }
-    hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
+    hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
   }
 });
 
@@ -300,7 +315,7 @@ window.addEventListener('keydown', (e) => {
       settings.sound = !settings.sound;
       audio.setEnabled(settings.sound);
       saveSettings(settings);
-      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
+      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
     } else if (state === 'playing' || state === 'countdown') {
       hud.toggleMap();
     }

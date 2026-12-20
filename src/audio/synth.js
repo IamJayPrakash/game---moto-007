@@ -249,13 +249,102 @@ export class MotoAudio {
     this.customUrl = null;
     this.customName = null;
     this.usingCustom = false;
+    this.fmMode = false;
+    this.fmStations = [];
+    this.fmIndex = 0;
+    this.fmAudio = null;
+    this.fmLoading = false;
   }
 
   getCurrentTrack() {
+    if (this.fmMode) {
+      if (this.fmLoading) return { id: 'fm', name: 'FM · Tuning…' };
+      const st = this.fmStations[this.fmIndex];
+      return { id: 'fm', name: st ? `FM · ${st.name}` : 'FM · Offline' };
+    }
     if (this.usingCustom && this.customName) {
       return { id: 'custom', name: this.customName };
     }
     return MUSIC_TRACKS[this.trackIndex];
+  }
+
+  /** Lazy-fetch free public HTTPS Indian FM stations via open-source Radio Browser API (0 kB until clicked!) */
+  async toggleFM() {
+    if (this.fmMode) {
+      this.fmMode = false;
+      this.fmLoading = false;
+      if (this.fmAudio) {
+        this.fmAudio.pause();
+        this.fmAudio.src = '';
+      }
+      if (this.musicGain && this.ctx && this.musicEnabled && !this.usingCustom) {
+        this.musicGain.gain.setTargetAtTime(0.44, this.ctx.currentTime, 0.12);
+      }
+      this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, false);
+      return { ok: true, mode: 'music', name: this.getCurrentTrack().name };
+    }
+
+    this.fmMode = true;
+    this.usingCustom = false;
+    this._syncCustomPlayback();
+    this.musicEnabled = true;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+    }
+
+    if (!this.fmStations.length) {
+      this.fmLoading = true;
+      this.onTrackChange?.('FM · Tuning…', true, true);
+      try {
+        const res = await fetch(
+          'https://de1.api.radio-browser.info/json/stations/search?countrycode=IN&order=clickcount&reverse=true&limit=28&hidebroken=true',
+          { signal: AbortSignal.timeout(7000) }
+        );
+        const list = await res.json();
+        this.fmStations = (Array.isArray(list) ? list : [])
+          .filter((s) => typeof s.url_resolved === 'string' && s.url_resolved.startsWith('https://'))
+          .filter((s) => /mp3|aac/i.test(s.codec || '') || /\.(mp3|aac)/i.test(s.url_resolved))
+          .slice(0, 14)
+          .map((s) => ({
+            name: String(s.name || 'India FM').replace(/\s+/g, ' ').trim().slice(0, 20),
+            url: s.url_resolved
+          }));
+      } catch {
+        this.fmStations = [];
+      }
+      this.fmLoading = false;
+    }
+
+    if (!this.fmMode) return { ok: true, mode: 'music', name: this.getCurrentTrack().name };
+    if (!this.fmStations.length) {
+      this.fmMode = false;
+      if (this.musicGain && this.ctx) this.musicGain.gain.setTargetAtTime(0.44, this.ctx.currentTime, 0.12);
+      this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, false);
+      return { ok: false, mode: 'music', name: this.getCurrentTrack().name };
+    }
+
+    this.fmIndex = this.fmIndex % this.fmStations.length;
+    this._playCurrentFM();
+    return { ok: true, mode: 'fm', name: this.getCurrentTrack().name };
+  }
+
+  _playCurrentFM() {
+    const st = this.fmStations[this.fmIndex];
+    if (!st) return;
+    if (!this.fmAudio) {
+      this.fmAudio = new Audio();
+      this.fmAudio.preload = 'none';
+      this.fmAudio.volume = 0.58;
+      this.fmAudio.addEventListener('error', () => {
+        if (!this.fmMode) return;
+        this.onTrackChange?.('FM · Stream unavailable', this.musicEnabled, true);
+      });
+    }
+    this.fmAudio.src = st.url;
+    if (this.enabled && this.musicEnabled) {
+      this.fmAudio.play().catch(() => {});
+    }
+    this.onTrackChange?.(`FM · ${st.name}`, this.musicEnabled, true);
   }
 
   loadCustomFile(file) {
@@ -263,6 +352,11 @@ export class MotoAudio {
     if (this.customUrl) {
       URL.revokeObjectURL(this.customUrl);
       this.customUrl = null;
+    }
+    if (this.fmMode && this.fmAudio) {
+      this.fmMode = false;
+      this.fmAudio.pause();
+      this.fmAudio.src = '';
     }
     if (this.customAudio) {
       this.customAudio.pause();
@@ -286,8 +380,15 @@ export class MotoAudio {
   }
 
   _syncCustomPlayback() {
+    if (this.fmAudio) {
+      if (this.fmMode && this.musicEnabled && this.enabled) {
+        this.fmAudio.play().catch(() => {});
+      } else {
+        this.fmAudio.pause();
+      }
+    }
     if (!this.customAudio) return;
-    if (this.usingCustom && this.musicEnabled && this.enabled) {
+    if (!this.fmMode && this.usingCustom && this.musicEnabled && this.enabled) {
       this.customAudio.play().catch(() => {});
     } else {
       this.customAudio.pause();
@@ -295,6 +396,11 @@ export class MotoAudio {
   }
 
   nextTrack() {
+    if (this.fmMode && this.fmStations.length) {
+      this.fmIndex = (this.fmIndex + 1) % this.fmStations.length;
+      this._playCurrentFM();
+      return this.getCurrentTrack();
+    }
     if (this.usingCustom) {
       this.usingCustom = false;
       this._syncCustomPlayback();
@@ -307,7 +413,7 @@ export class MotoAudio {
     this.stepIndex = 0;
     this.stepTimer = 0;
     this.unlock();
-    this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled);
+    this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, false);
     return this.getCurrentTrack();
   }
 
@@ -499,10 +605,10 @@ export class MotoAudio {
   setMusicEnabled(on) {
     this.musicEnabled = on;
     if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setTargetAtTime(on && !this.usingCustom ? 0.44 : 0, this.ctx.currentTime, 0.12);
+      this.musicGain.gain.setTargetAtTime(on && !this.usingCustom && !this.fmMode ? 0.44 : 0, this.ctx.currentTime, 0.12);
     }
     this._syncCustomPlayback();
-    this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled);
+    this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled, this.fmMode);
   }
 
   setHorn(on) {
@@ -521,7 +627,7 @@ export class MotoAudio {
 
   /** Tick procedural sequencer for currently selected track */
   _tickMusic(dt) {
-    if (this.usingCustom) return;
+    if (this.usingCustom || this.fmMode) return;
     if (!this.initialized || !this.musicEnabled || !this.enabled || !this.ctx) return;
     const track = this.getCurrentTrack();
     const eighth = 60 / track.bpm / 2;
