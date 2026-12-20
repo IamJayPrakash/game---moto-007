@@ -55,10 +55,10 @@ export function createBikeRig(spec, options = {}) {
     ? makeMat(0x62ecff)
     : new THREE.MeshStandardMaterial({
         color: 0x101826,
-        roughness: 0.06,
-        metalness: 0.8,
+        roughness: 0.08,
+        metalness: 0.7,
         transparent: true,
-        opacity: 0.68
+        opacity: 0.42
       });
 
   // --- Grounded radial contact shadow (never leaves road!) ---

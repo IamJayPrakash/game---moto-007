@@ -163,9 +163,9 @@ export class WorldScene {
   _initMountains() {
     this.mountainGroup = new THREE.Group();
     const layers = [
-      { radius: 780, base: -95, peak: 215, color: 0x3b3857, count: 160, seed: 1.3 },
-      { radius: 600, base: -115, peak: 145, color: 0x2e2a42, count: 140, seed: 4.7 },
-      { radius: 460, base: -130, peak: 88, color: 0x252233, count: 120, seed: 8.9 }
+      { radius: 780, base: -10, peak: 225, color: 0x3b3857, count: 160, seed: 1.3 },
+      { radius: 600, base: -25, peak: 155, color: 0x2e2a42, count: 140, seed: 4.7 },
+      { radius: 460, base: -35, peak: 98, color: 0x252233, count: 120, seed: 8.9 }
     ];
     const ridgeH = (a, seed) => {
       const n1 = Math.sin(a * 3.0 + seed) * 0.42;
@@ -835,7 +835,7 @@ export class WorldScene {
   update(dt, time, camera, playerPos, playerS) {
     this.skyUniforms.uTime.value = time;
     this.sky.position.copy(camera.position);
-    this.mountainGroup.position.set(camera.position.x, playerPos.y - 40, camera.position.z);
+    this.mountainGroup.position.set(camera.position.x, playerPos.y - 12, camera.position.z);
 
     // Follow player with directional key light
     const sd = this.skyUniforms.uSunDir.value;

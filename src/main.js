@@ -372,10 +372,10 @@ function updateCamera(dt, time) {
     const cx = bike.worldX + Math.sin(a) * dist;
     const cz = bike.worldZ + Math.cos(a) * dist;
     const cy = bike.worldY + 1.38 + Math.sin(time * 0.35) * 0.14;
+    camera.up.set(0, 1, 0);
     camera.position.set(cx, cy, cz);
     camera.lookAt(bike.worldX, bike.worldY + 0.68, bike.worldZ - 0.12);
     camera.fov = 46;
-    camera.rotation.z = 0;
     camera.updateProjectionMatrix();
     playerRig.riderPivot.visible = true;
     return;
