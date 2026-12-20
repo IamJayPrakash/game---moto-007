@@ -315,6 +315,62 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Visible Now-Playing Music Pill with animated 4-bar equalizer (Strada-style!) */
+#musicPlayer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--bg-dark);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 5px;
+}
+#musicPlayer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+#musicPlayer button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+#musicPill[aria-pressed="false"] {
+  opacity: 0.5;
+}
+.eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+.eq i {
+  display: block;
+  width: 2.5px;
+  height: 3px;
+  background: var(--gold);
+  border-radius: 2px;
+  animation: eqPulse 0.72s ease-in-out infinite alternate;
+}
+.eq i:nth-child(2) { animation-delay: 0.18s; }
+.eq i:nth-child(3) { animation-delay: 0.36s; }
+.eq i:nth-child(4) { animation-delay: 0.52s; }
+#musicPill[aria-pressed="false"] .eq i {
+  animation: none;
+  height: 2px;
+  background: var(--muted);
+}
+@keyframes eqPulse {
+  from { height: 2.5px; }
+  to { height: 11px; }
+}
+
 /* Bottom-left Minimap + Lean Angle Pill */
 .navigator {
   position: absolute;

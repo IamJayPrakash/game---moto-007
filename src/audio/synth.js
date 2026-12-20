@@ -2,17 +2,51 @@
  * Rich zero-asset procedural MotoGP Web Audio engine:
  *  - 4-layer cylinder-layout superbike synth (I4 scream / V4 bark / I3 howl)
  *  - Quickshifter crack, throttle-lift burble, Doppler pass-by whoosh, impact thud
- *  - Authentic dual-tone Italian sportbike Horn (press H or click Horn icon!)
- *  - 100% original copyright-free procedural 108 BPM Synthwave Dusk Music Generator
+ *  - Dual-tone Italian sportbike Horn (press H or click Horn icon!)
+ *  - 3 original copyright-free procedural music tracks (switchable live!)
+ *    plus automatic playback support if user adds public/music.mp3 (e.g. from Gemini/Lyria).
  */
-const PROGRESSION = [
-  { root: 110.0, pad: [220, 261.63, 329.63], arp: [110, 164.81, 220, 196], lead: [440, 0, 523.25, 493.88, 392, 0, 329.63, 0] },   // Am
-  { root: 87.31, pad: [174.61, 220, 261.63], arp: [87.31, 130.81, 174.61, 130.81], lead: [349.23, 0, 440, 523.25, 493.88, 0, 440, 0] }, // F
-  { root: 130.81, pad: [261.63, 329.63, 392], arp: [130.81, 196, 261.63, 196], lead: [523.25, 0, 587.33, 659.25, 587.33, 0, 523.25, 0] }, // C
-  { root: 98.0, pad: [196, 246.94, 293.66], arp: [98, 146.83, 196, 146.83], lead: [392, 0, 493.88, 440, 392, 0, 329.63, 293.66] }  // G
+export const MUSIC_TRACKS = [
+  {
+    id: 'sera-dusk',
+    name: 'Sera Dusk',
+    bpm: 108,
+    leadWave: 'triangle',
+    bassWave: 'sawtooth',
+    progression: [
+      { pad: [220, 261.63, 329.63], arp: [110, 164.81, 220, 196], lead: [440, 0, 523.25, 493.88, 392, 0, 329.63, 0] },
+      { pad: [174.61, 220, 261.63], arp: [87.31, 130.81, 174.61, 130.81], lead: [349.23, 0, 440, 523.25, 493.88, 0, 440, 0] },
+      { pad: [261.63, 329.63, 392], arp: [130.81, 196, 261.63, 196], lead: [523.25, 0, 587.33, 659.25, 587.33, 0, 523.25, 0] },
+      { pad: [196, 246.94, 293.66], arp: [98, 146.83, 196, 146.83], lead: [392, 0, 493.88, 440, 392, 0, 329.63, 293.66] }
+    ]
+  },
+  {
+    id: 'highline',
+    name: 'Highline',
+    bpm: 124,
+    leadWave: 'sawtooth',
+    bassWave: 'square',
+    progression: [
+      { pad: [164.81, 196, 246.94], arp: [82.41, 82.41, 123.47, 164.81], lead: [329.63, 392, 0, 493.88, 440, 0, 392, 329.63] },
+      { pad: [130.81, 164.81, 196], arp: [65.41, 65.41, 98, 130.81], lead: [523.25, 0, 493.88, 392, 440, 392, 0, 329.63] },
+      { pad: [146.83, 185, 220], arp: [73.42, 73.42, 110, 146.83], lead: [293.66, 369.99, 440, 0, 493.88, 440, 369.99, 0] },
+      { pad: [123.47, 146.83, 185], arp: [61.74, 61.74, 92.5, 123.47], lead: [493.88, 0, 440, 369.99, 329.63, 0, 293.66, 0] }
+    ]
+  },
+  {
+    id: 'afterglow',
+    name: 'Afterglow',
+    bpm: 92,
+    leadWave: 'sine',
+    bassWave: 'triangle',
+    progression: [
+      { pad: [174.61, 220, 261.63, 329.63], arp: [87.31, 130.81, 174.61, 164.81], lead: [659.25, 0, 523.25, 0, 440, 0, 349.23, 0] },
+      { pad: [164.81, 196, 246.94, 293.66], arp: [82.41, 123.47, 164.81, 146.83], lead: [587.33, 0, 493.88, 0, 392, 0, 329.63, 0] },
+      { pad: [146.83, 174.61, 220, 261.63], arp: [73.42, 110, 146.83, 130.81], lead: [523.25, 0, 440, 0, 349.23, 0, 293.66, 0] },
+      { pad: [130.81, 164.81, 196, 246.94], arp: [65.41, 98, 130.81, 123.47], lead: [493.88, 0, 392, 0, 329.63, 0, 261.63, 0] }
+    ]
+  }
 ];
-
-const EIGHTH_SEC = 60 / 108 / 2; // 108 BPM eighth-note pulse
 
 export class MotoAudio {
   constructor() {
@@ -26,7 +60,22 @@ export class MotoAudio {
     this.lastThrottle = 0;
     this.stepTimer = 0;
     this.stepIndex = 0;
+    this.trackIndex = 0;
     this.hornOn = false;
+    this.onTrackChange = null;
+  }
+
+  getCurrentTrack() {
+    return MUSIC_TRACKS[this.trackIndex];
+  }
+
+  nextTrack() {
+    this.trackIndex = (this.trackIndex + 1) % MUSIC_TRACKS.length;
+    this.stepIndex = 0;
+    this.stepTimer = 0;
+    this.unlock();
+    this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled);
+    return this.getCurrentTrack();
   }
 
   unlock() {
@@ -44,44 +93,40 @@ export class MotoAudio {
       this.ctx = ctx;
 
       this.master = ctx.createGain();
-      this.master.gain.value = this.enabled ? 0.50 : 0;
+      this.master.gain.value = this.enabled ? 0.58 : 0;
       this.master.connect(ctx.destination);
 
       this.comp = ctx.createDynamicsCompressor();
-      this.comp.threshold.value = -10;
-      this.comp.knee.value = 18;
+      this.comp.threshold.value = -9;
+      this.comp.knee.value = 16;
       this.comp.ratio.value = 4;
       this.comp.connect(this.master);
 
-      // --- Engine Voice (4-layer MotoGP synth) ---
+      // --- Engine Voice (balanced so music always breathes clearly underneath!) ---
       this.engineBus = ctx.createGain();
       this.engineBus.gain.value = 0;
 
       this.bodyFilter = ctx.createBiquadFilter();
       this.bodyFilter.type = 'bandpass';
       this.bodyFilter.frequency.value = 220;
-      this.bodyFilter.Q.value = 1.3;
+      this.bodyFilter.Q.value = 1.25;
 
       this.screamFilter = ctx.createBiquadFilter();
       this.screamFilter.type = 'lowpass';
       this.screamFilter.frequency.value = 1200;
-      this.screamFilter.Q.value = 3.2;
+      this.screamFilter.Q.value = 3.0;
 
       this.shaper = ctx.createWaveShaper();
       this.shaper.curve = this._makeDriveCurve(3.4);
 
-      this.osc1 = ctx.createOscillator();
-      this.osc1.type = 'sawtooth';
-      this.osc2 = ctx.createOscillator();
-      this.osc2.type = 'sawtooth';
-      this.osc3 = ctx.createOscillator();
-      this.osc3.type = 'square';
-      this.oscSub = ctx.createOscillator();
-      this.oscSub.type = 'triangle';
+      this.osc1 = ctx.createOscillator(); this.osc1.type = 'sawtooth';
+      this.osc2 = ctx.createOscillator(); this.osc2.type = 'sawtooth';
+      this.osc3 = ctx.createOscillator(); this.osc3.type = 'square';
+      this.oscSub = ctx.createOscillator(); this.oscSub.type = 'triangle';
 
-      this.osc2Gain = ctx.createGain(); this.osc2Gain.gain.value = 0.55;
-      this.osc3Gain = ctx.createGain(); this.osc3Gain.gain.value = 0.16;
-      this.subGain = ctx.createGain(); this.subGain.gain.value = 0.45;
+      this.osc2Gain = ctx.createGain(); this.osc2Gain.gain.value = 0.50;
+      this.osc3Gain = ctx.createGain(); this.osc3Gain.gain.value = 0.14;
+      this.subGain = ctx.createGain(); this.subGain.gain.value = 0.42;
 
       this.osc1.connect(this.shaper);
       this.osc2.connect(this.osc2Gain); this.osc2Gain.connect(this.shaper);
@@ -120,34 +165,25 @@ export class MotoAudio {
       this.tireSrc.start();
 
       // --- Dual-Tone Italian Sportbike Horn (440 Hz + 554.37 Hz) ---
-      this.hornGain = ctx.createGain();
-      this.hornGain.gain.value = 0;
+      this.hornGain = ctx.createGain(); this.hornGain.gain.value = 0;
       const hornFilter = ctx.createBiquadFilter();
-      hornFilter.type = 'bandpass';
-      hornFilter.frequency.value = 980;
-      hornFilter.Q.value = 0.85;
+      hornFilter.type = 'bandpass'; hornFilter.frequency.value = 980; hornFilter.Q.value = 0.85;
       this.hornOscA = ctx.createOscillator(); this.hornOscA.type = 'sawtooth'; this.hornOscA.frequency.value = 440;
       this.hornOscB = ctx.createOscillator(); this.hornOscB.type = 'sawtooth'; this.hornOscB.frequency.value = 554.37;
-      this.hornOscA.connect(hornFilter);
-      this.hornOscB.connect(hornFilter);
-      hornFilter.connect(this.hornGain);
-      this.hornGain.connect(this.comp);
-      this.hornOscA.start();
-      this.hornOscB.start();
+      this.hornOscA.connect(hornFilter); this.hornOscB.connect(hornFilter);
+      hornFilter.connect(this.hornGain); this.hornGain.connect(this.comp);
+      this.hornOscA.start(); this.hornOscB.start();
 
-      // --- Copyright-Free Procedural Synthwave Dusk Music Bus ---
+      // --- Audible, punchy Music Bus (independent mute!) ---
       this.musicGain = ctx.createGain();
-      this.musicGain.gain.value = this.musicEnabled ? 0.24 : 0;
+      this.musicGain.gain.value = this.musicEnabled ? 0.44 : 0;
       const padFlt = ctx.createBiquadFilter();
-      padFlt.type = 'lowpass';
-      padFlt.frequency.value = 680;
-      this.padBus = ctx.createGain();
-      this.padBus.gain.value = 0.22;
-      this.padBus.connect(padFlt);
-      padFlt.connect(this.musicGain);
+      padFlt.type = 'lowpass'; padFlt.frequency.value = 720;
+      this.padBus = ctx.createGain(); this.padBus.gain.value = 0.28;
+      this.padBus.connect(padFlt); padFlt.connect(this.musicGain);
       this.musicGain.connect(this.comp);
 
-      this.padOscs = PROGRESSION[0].pad.map((f, idx) => {
+      this.padOscs = MUSIC_TRACKS[0].progression[0].pad.slice(0, 3).map((f, idx) => {
         const o = ctx.createOscillator();
         o.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
         o.frequency.value = f;
@@ -159,6 +195,7 @@ export class MotoAudio {
       });
 
       this.initialized = true;
+      this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled);
     } catch {
       this.initialized = false;
     }
@@ -182,15 +219,16 @@ export class MotoAudio {
   setEnabled(on) {
     this.enabled = on;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(on ? 0.50 : 0, this.ctx.currentTime, 0.05);
+      this.master.gain.setTargetAtTime(on ? 0.58 : 0, this.ctx.currentTime, 0.05);
     }
   }
 
   setMusicEnabled(on) {
     this.musicEnabled = on;
     if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setTargetAtTime(on ? 0.24 : 0, this.ctx.currentTime, 0.14);
+      this.musicGain.gain.setTargetAtTime(on ? 0.44 : 0, this.ctx.currentTime, 0.12);
     }
+    this.onTrackChange?.(this.getCurrentTrack().name, this.musicEnabled);
   }
 
   setHorn(on) {
@@ -198,7 +236,7 @@ export class MotoAudio {
     if (!this.initialized || !this.ctx || !this.hornGain) return;
     const now = this.ctx.currentTime;
     this.hornGain.gain.cancelScheduledValues(now);
-    this.hornGain.gain.setTargetAtTime(on && this.enabled ? 0.42 : 0, now, on ? 0.012 : 0.03);
+    this.hornGain.gain.setTargetAtTime(on && this.enabled ? 0.46 : 0, now, on ? 0.012 : 0.03);
   }
 
   playHornTap() {
@@ -207,75 +245,77 @@ export class MotoAudio {
     setTimeout(() => this.setHorn(false), 260);
   }
 
-  /** Step procedural 108 BPM Synthwave Dusk music sequencer */
+  /** Tick procedural sequencer for currently selected track */
   _tickMusic(dt) {
     if (!this.initialized || !this.musicEnabled || !this.enabled || !this.ctx) return;
+    const track = this.getCurrentTrack();
+    const eighth = 60 / track.bpm / 2;
     this.stepTimer += dt;
-    if (this.stepTimer < EIGHTH_SEC) return;
-    this.stepTimer -= EIGHTH_SEC;
+    if (this.stepTimer < eighth) return;
+    this.stepTimer -= eighth;
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const bar = Math.floor(this.stepIndex / 8) % PROGRESSION.length;
+    const bar = Math.floor(this.stepIndex / 8) % track.progression.length;
     const step = this.stepIndex % 8;
-    const chord = PROGRESSION[bar];
+    const chord = track.progression[bar];
     const barCycle = Math.floor(this.stepIndex / 32);
 
-    // Update warm twilight pad on bar downbeat
     if (step === 0) {
       for (let i = 0; i < this.padOscs.length; i++) {
-        this.padOscs[i].frequency.setTargetAtTime(chord.pad[i], now, 0.22);
+        this.padOscs[i].frequency.setTargetAtTime(chord.pad[i % chord.pad.length], now, 0.22);
       }
     }
 
-    // Punchy soft kick on beats 0 & 4
+    // Kick drum
     if (step === 0 || step === 4) {
       const k = ctx.createOscillator();
       const kg = ctx.createGain();
       k.type = 'sine';
-      k.frequency.setValueAtTime(125, now);
+      k.frequency.setValueAtTime(132, now);
       k.frequency.exponentialRampToValueAtTime(42, now + 0.14);
-      kg.gain.setValueAtTime(0.45, now);
+      kg.gain.setValueAtTime(0.55, now);
       kg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
       k.connect(kg); kg.connect(this.musicGain);
       k.start(now); k.stop(now + 0.19);
     }
 
-    // Crisp filtered hi-hat on off-beats
+    // Filtered hi-hat
     if (step % 2 === 1) {
       const h = ctx.createBufferSource(); h.buffer = this.noiseBuf;
-      const hf = ctx.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 6200;
+      const hf = ctx.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 6000;
       const hg = ctx.createGain();
-      hg.gain.setValueAtTime(0.08, now);
+      hg.gain.setValueAtTime(0.11, now);
       hg.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
       h.connect(hf); hf.connect(hg); hg.connect(this.musicGain);
       h.start(now, Math.random(), 0.05);
     }
 
-    // Driving analog Outrun bassline arpeggio (8th notes!)
+    // Driving bass arpeggio
     const bassFreq = chord.arp[step % chord.arp.length];
-    const b = ctx.createOscillator(); b.type = 'sawtooth';
+    const b = ctx.createOscillator(); b.type = track.bassWave;
     b.frequency.setValueAtTime(bassFreq, now);
     const bf = ctx.createBiquadFilter(); bf.type = 'lowpass';
-    bf.frequency.setValueAtTime(620, now);
+    bf.frequency.setValueAtTime(track.id === 'highline' ? 920 : 620, now);
     bf.frequency.exponentialRampToValueAtTime(190, now + 0.20);
     const bg = ctx.createGain();
-    bg.gain.setValueAtTime(0.24, now);
+    bg.gain.setValueAtTime(0.30, now);
     bg.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
     b.connect(bf); bf.connect(bg); bg.connect(this.musicGain);
     b.start(now); b.stop(now + 0.24);
 
-    // Dreamy twilight synth lead melody (gentle octave lift on alternate bars!)
+    // Lead melody
     const leadNote = chord.lead[step];
-    if (leadNote > 0 && (barCycle % 2 === 0 || step % 2 === 0)) {
-      const l = ctx.createOscillator(); l.type = 'triangle';
-      const octave = barCycle % 3 === 2 ? 2.0 : 1.0;
+    if (leadNote > 0) {
+      const l = ctx.createOscillator(); l.type = track.leadWave;
+      const octave = barCycle % 3 === 2 && track.id !== 'afterglow' ? 2.0 : 1.0;
       l.frequency.setValueAtTime(leadNote * octave, now);
+      const lf = ctx.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 2200;
       const lg = ctx.createGain();
       lg.gain.setValueAtTime(0.001, now);
-      lg.gain.linearRampToValueAtTime(0.16, now + 0.025);
+      lg.gain.linearRampToValueAtTime(0.24, now + 0.025);
       lg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-      l.connect(lg); lg.connect(this.musicGain);
+      l.connect(lf); lf.connect(lg); lg.connect(this.musicGain);
       l.start(now); l.stop(now + 0.36);
     }
 
@@ -291,7 +331,7 @@ export class MotoAudio {
     const flt = this.ctx.createBiquadFilter(); flt.type = 'bandpass';
     flt.frequency.setValueAtTime(520 + Math.random() * 280, now); flt.Q.value = 1.1;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.32 * strength, now);
+    g.gain.setValueAtTime(0.28 * strength, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     src.connect(flt); flt.connect(g); g.connect(this.comp);
     src.start(now, Math.random(), 0.13);
@@ -307,7 +347,7 @@ export class MotoAudio {
     flt.Q.value = 1.8;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.01, now);
-    g.gain.linearRampToValueAtTime(0.28 * intensity, now + 0.08);
+    g.gain.linearRampToValueAtTime(0.26 * intensity, now + 0.08);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
     src.connect(flt); flt.connect(g); g.connect(this.comp);
     src.start(now, Math.random(), 0.38);
@@ -320,7 +360,7 @@ export class MotoAudio {
     o.frequency.setValueAtTime(140, now);
     o.frequency.exponentialRampToValueAtTime(38, now + 0.22);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.45, now);
+    g.gain.setValueAtTime(0.42, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
     o.connect(g); g.connect(this.comp);
     o.start(now); o.stop(now + 0.26);
@@ -357,17 +397,17 @@ export class MotoAudio {
     this.lfoGain.gain.setTargetAtTime(this.layout === 'V4' ? 12 : 4.5, now, 0.05);
 
     const cut = shiftCut ? 0.15 : 1.0;
-    const engLevel = (0.17 + throttle * 0.22 + revNorm * 0.24 + boostActive * 0.14) * cut;
+    const engLevel = (0.13 + throttle * 0.17 + revNorm * 0.18 + boostActive * 0.12) * cut;
     this.engineBus.gain.setTargetAtTime(engLevel, now, 0.022);
-    this.screamFilter.frequency.setTargetAtTime(600 + revNorm * 3400 + throttle * 950 + boostActive * 1200, now, 0.028);
-    this.bodyFilter.frequency.setTargetAtTime(150 + revNorm * 280, now, 0.03);
-    this.osc3Gain.gain.setTargetAtTime(0.08 + revNorm * 0.24, now, 0.028);
+    this.screamFilter.frequency.setTargetAtTime(600 + revNorm * 3200 + throttle * 850 + boostActive * 1100, now, 0.028);
+    this.bodyFilter.frequency.setTargetAtTime(150 + revNorm * 260, now, 0.03);
+    this.osc3Gain.gain.setTargetAtTime(0.06 + revNorm * 0.20, now, 0.028);
 
     const speedNorm = Math.min(1, speedMs / 86);
-    this.windFilter.frequency.setTargetAtTime(280 + speedNorm * 1750 + boostActive * 600, now, 0.05);
-    this.windGain.gain.setTargetAtTime(speedNorm * speedNorm * 0.28 + boostActive * 0.15, now, 0.05);
+    this.windFilter.frequency.setTargetAtTime(280 + speedNorm * 1650 + boostActive * 550, now, 0.05);
+    this.windGain.gain.setTargetAtTime(speedNorm * speedNorm * 0.22 + boostActive * 0.14, now, 0.05);
 
-    const tireVol = Math.min(0.28, slip * 0.22 + scrape * 0.36);
+    const tireVol = Math.min(0.24, slip * 0.18 + scrape * 0.34);
     this.tireFilter.frequency.setTargetAtTime(scrape > 0.1 ? 820 : 1800 + speedNorm * 420, now, 0.04);
     this.tireGain.gain.setTargetAtTime(tireVol, now, 0.04);
   }

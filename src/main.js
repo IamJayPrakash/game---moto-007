@@ -144,7 +144,7 @@ function startRun() {
   hud.hideOverlay();
   hud.showHUD(true);
   hud.toggleMap(false);
-  hud.syncSettings(settings, CAM_NAMES[camIndex]);
+  hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
   hud.lastStage = -1;
 
   if (settings.mode === 'free' || settings.mode === 'traffic') {
@@ -211,7 +211,15 @@ const hud = new HUD(route, {
       settings.music = !settings.music;
       audio.setMusicEnabled(settings.music);
       saveSettings(settings);
-      hud.syncSettings(settings, CAM_NAMES[camIndex]);
+      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
+    } else if (act === 'nextTrack') {
+      const tr = audio.nextTrack();
+      if (!settings.music) {
+        settings.music = true;
+        audio.setMusicEnabled(true);
+        saveSettings(settings);
+      }
+      hud.syncSettings(settings, CAM_NAMES[camIndex], tr.name);
     } else if (act === 'boost') {
       touchHeld.add('boost');
       setTimeout(() => touchHeld.delete('boost'), 450);
@@ -670,6 +678,10 @@ function loop(now) {
   }
 
   renderer.render(world.scene, camera);
+  // Keep music ticking gently even while paused or orbiting the garage after audio unlock!
+  if (state === 'title' || state === 'paused' || state === 'finished') {
+    audio.update({ dt: rawDt, active: false, rpm: 1450, throttle: 0, speedMs: 0, slip: 0, boostActive: 0, shiftCut: false, scrape: 0 });
+  }
 }
 
 requestAnimationFrame(loop);
