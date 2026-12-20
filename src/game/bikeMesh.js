@@ -21,6 +21,29 @@ function getDecalTexture(key, w, h, drawFn) {
   return tex;
 }
 
+/** Crisp reusable "007" license plate CanvasTexture (white private / yellow commercial auto!) */
+function getPlate007Mat(style = 'white') {
+  const key = `plate_007_${style}`;
+  const tex = getDecalTexture(key, 192, 96, (ctx, w, h) => {
+    const bg = style === 'yellow' ? '#f4c41c' : style === 'vintage' ? '#f2ebd8' : '#f4f6f8';
+    const border = style === 'vintage' ? '#8c6626' : '#181c22';
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+    // Subtle corner bolt dots
+    ctx.fillStyle = '#555';
+    ctx.beginPath(); ctx.arc(20, 18, 3.5, 0, Math.PI * 2); ctx.arc(w - 20, 18, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#14161a';
+    ctx.font = '900 56px "Arial Black", Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('007', w / 2, h / 2 + 4);
+  });
+  return new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+}
+
 function ensureTex() {
   if (!_shadowTex) _shadowTex = createContactShadowTexture();
   if (!_tailGlowTex) _tailGlowTex = createGlowTexture('rgba(255,68,48,1)', 'rgba(255,22,12,0.42)');
@@ -861,11 +884,17 @@ export function createBikeRig(spec, options = {}) {
     }
   }
 
-  // Rear LED Brake Light Bar + halo
+  // Rear LED Brake Light Bar + halo + compact "007" tail plate!
   const tailMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0xff281c });
   const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.038, 0.035), tailMat);
   tailBar.position.set(0, aero === 'kawasaki' ? 1.00 : 0.94, aero === 'aprilia' ? 0.95 : 0.90);
   body.add(tailBar);
+  if (!isGhost) {
+    const sPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.085), getPlate007Mat('white'));
+    sPlate.position.set(0, tailBar.position.y - 0.11, tailBar.position.z + 0.01);
+    sPlate.rotation.x = -0.35;
+    body.add(sPlate);
+  }
 
   let tailGlow = null;
   let tailPool = null;
@@ -1676,9 +1705,12 @@ function createCruiserRig(spec, options = {}) {
   tailBezel.position.set(0, 0.63, 1.13);
   const tailLens = new THREE.Mesh(new THREE.CircleGeometry(0.046, 12), tailMat);
   tailLens.position.set(0, 0.63, 1.162);
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.10, 0.012), mat(0xedeae0, 0.55, 0.1));
-  plate.position.set(0, 0.52, 1.15);
-  plate.rotation.x = -0.25;
+  const plate = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.20, 0.10),
+    isGhost ? mat(0x62ecff) : getPlate007Mat('white')
+  );
+  plate.position.set(0, 0.52, 1.158);
+  plate.rotation.x = -0.22;
   body.add(tailBezel, tailLens, plate);
 
   let tailGlow = null;
@@ -2310,8 +2342,11 @@ function createCommuterRig(spec, options = {}) {
   const tailMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0xff281c });
   const tailLens = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.072, 0.036), tailMat);
   tailLens.position.set(0, 0.67, 0.96);
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.095, 0.012), mat(0xf0efe9, 0.55, 0.08));
-  plate.position.set(0, 0.55, 0.98);
+  const plate = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.20, 0.10),
+    isGhost ? mat(0x62ecff) : getPlate007Mat('white')
+  );
+  plate.position.set(0, 0.55, 0.986);
   plate.rotation.x = -0.22;
   body.add(tailLens, plate);
   for (const sx of [-0.145, 0.145]) {
@@ -2648,10 +2683,10 @@ function createBuggyRig(spec, options = {}) {
   ];
   body.add(new THREE.Mesh(makeLoftedShell(hoodStations, isLite ? 8 : 12), paintMat));
 
-  // Side sculpted door/body flanks + racing #88 badge!
+  // Side sculpted door/body flanks + racing #007 badge!
   const b88Tex = isGhost
     ? null
-    : getDecalTexture('buggy_88_side', 128, 72, (ctx, w, h) => {
+    : getDecalTexture('buggy_007_side', 128, 72, (ctx, w, h) => {
         ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = '#1b1f26';
         ctx.beginPath();
@@ -2661,10 +2696,10 @@ function createBuggyRig(spec, options = {}) {
         ctx.lineWidth = 4;
         ctx.stroke();
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'italic 900 40px Impact, "Arial Black", sans-serif';
+        ctx.font = 'italic 900 38px Impact, "Arial Black", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('88', w / 2, h / 2 + 2);
+        ctx.fillText('007', w / 2, h / 2 + 2);
       });
   const b88Mat = b88Tex ? new THREE.MeshBasicMaterial({ map: b88Tex, transparent: true, side: THREE.DoubleSide }) : goldMat;
 
@@ -2766,6 +2801,11 @@ function createBuggyRig(spec, options = {}) {
   const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.068, 0.045), tailMat);
   tailBar.position.set(0, 1.10, 0.84);
   body.add(tailBar);
+  if (!isGhost) {
+    const bPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.18), getPlate007Mat('white'));
+    bPlate.position.set(0, 0.56, 1.24);
+    body.add(bPlate);
+  }
 
   let tailGlow = null;
   let tailPool = null;
@@ -3051,8 +3091,8 @@ function createAutoRig(spec, options = {}) {
     });
     const backSign = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.24), new THREE.MeshBasicMaterial({ map: autoTex }));
     backSign.position.set(0, 0.62, 1.09);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.015), mat(0xf4c41c, 0.5, 0.1));
-    plate.position.set(0, 0.39, 1.09);
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.18), getPlate007Mat('yellow'));
+    plate.position.set(0, 0.39, 1.096);
     body.add(backSign, plate);
   }
 
@@ -3309,6 +3349,11 @@ function createCarriageRig(spec, options = {}) {
   tailL.position.set(-0.56, 0.90, 1.40);
   const tailR = tailL.clone(); tailR.position.x = 0.56;
   body.add(tailL, tailR);
+  if (!isGhost) {
+    const cPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.19), getPlate007Mat('vintage'));
+    cPlate.position.set(0, 0.88, 1.41);
+    body.add(cPlate);
+  }
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xffaa44, transparent: true, opacity: 0, depthWrite: false });
   const flame = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), flameMat);
   flame.visible = false; body.add(flame);

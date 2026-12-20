@@ -414,9 +414,24 @@ export class HUD {
     this.overlay.className = '';
   }
 
+  _vehicleCategory(b) {
+    if (b.bodyStyle === 'buggy') return 'Off-Road';
+    if (b.bodyStyle === 'auto') return '3-Wheeler';
+    if (b.bodyStyle === 'carriage') return 'Carriage';
+    if (b.bodyStyle === 'sidecar') return 'Sidecar';
+    if (b.bodyStyle === 'cruiser') return 'Classic';
+    if (b.bodyStyle === 'commuter') return 'Commuter';
+    return 'Superbike';
+  }
+
   showTitle(settings) {
     this.overlay.hidden = false;
     this.overlay.className = '';
+
+    const active = BIKES.find((b) => b.id === settings.bikeId) || BIKES[0];
+    const activeIdx = BIKES.findIndex((b) => b.id === active.id);
+    const prevId = BIKES[(activeIdx - 1 + BIKES.length) % BIKES.length].id;
+    const nextId = BIKES[(activeIdx + 1) % BIKES.length].id;
 
     const modeHtml = Object.entries(MODES)
       .map(
@@ -425,35 +440,32 @@ export class HUD {
       )
       .join('');
 
-    const bikeHtml = BIKES.map(
-      (b) => `
-      <button class="bikeBtn ${settings.bikeId === b.id ? 'active' : ''}" data-bike="${b.id}">
-        <strong><i class="swatch" style="background:#${b.color.toString(16).padStart(6, '0')}"></i>${b.name}</strong>
-        <small>${b.engineLabel}</small>
-        <div class="statBars">
-          <div class="statLine"><span>SPD</span><div class="statTrack"><i class="statFill" style="width:${b.statSpeed}%"></i></div></div>
-          <div class="statLine"><span>ACC</span><div class="statTrack"><i class="statFill" style="width:${b.statAccel}%"></i></div></div>
-          <div class="statLine"><span>GRIP</span><div class="statTrack"><i class="statFill" style="width:${b.statHandling}%"></i></div></div>
-        </div>
-      </button>`
-    ).join('');
-
     this.overlay.innerHTML = `
       <div class="titleHead">
         <div class="brandWord">MOTO</div>
         <div class="brandSub">Sunset Pass · Garage</div>
-        <p class="brandDesc">Carve a 12 km mountain-to-coast dusk highway on superbikes, Enfield 350, Splendor+, Dune Buggy, Auto Rickshaw, Sidecar &amp; Horse Buggy.</p>
+        <div class="pillRow topModes">${modeHtml}</div>
       </div>
-      <div class="menuGrid">
-        <div style="display:flex;flex-direction:column;gap:14px;">
-          <div class="selectorBlock">
-            <span class="blockLabel">Mode</span>
-            <div class="pillRow">${modeHtml}</div>
+      <div class="menuGrid showroomBar">
+        <div class="vehicleSpotlight">
+          <button class="navArrow" data-bike="${prevId}" aria-label="Previous vehicle" title="Previous · ←">‹</button>
+          <div class="spotBody">
+            <div class="spotTop">
+              <i class="swatch" style="background:#${active.color.toString(16).padStart(6, '0')}"></i>
+              <strong>${active.name}</strong>
+              <span class="plateChip">007</span>
+              <span class="catChip">${this._vehicleCategory(active)}</span>
+              <span class="idxCount">${activeIdx + 1} / ${BIKES.length}</span>
+            </div>
+            <small>${active.engineLabel}</small>
+            <div class="spotStats">
+              <div class="statLine"><span>SPD</span><div class="statTrack"><i class="statFill" style="width:${active.statSpeed}%"></i></div></div>
+              <div class="statLine"><span>ACC</span><div class="statTrack"><i class="statFill" style="width:${active.statAccel}%"></i></div></div>
+              <div class="statLine"><span>GRIP</span><div class="statTrack"><i class="statFill" style="width:${active.statHandling}%"></i></div></div>
+            </div>
           </div>
-          <div class="selectorBlock">
-            <span class="blockLabel">Vehicle</span>
-            <div class="bikeRow">${bikeHtml}</div>
-          </div>
+          <button class="navArrow" data-bike="${nextId}" aria-label="Next vehicle" title="Next · →">›</button>
+          <button class="garageBtn" data-open-garage="1">All Vehicles</button>
         </div>
         <div class="ctaCol">
           <button class="actionBtn" data-play="1">Ride</button>
@@ -474,8 +486,50 @@ export class HUD {
         this.showTitle(settings);
       })
     );
+    this.overlay.querySelector('[data-open-garage]')?.addEventListener('click', () => this.showVehiclePicker(settings));
     this.overlay.querySelector('[data-play]')?.addEventListener('click', () => this.cb.onPlay());
     this.overlay.querySelector('[data-open-settings]')?.addEventListener('click', () => this.showSettings(settings, 'title'));
+  }
+
+  showVehiclePicker(settings) {
+    this.overlay.hidden = false;
+    this.overlay.className = 'center';
+    const cardsHtml = BIKES.map(
+      (b) => `
+      <button class="pickerCard ${settings.bikeId === b.id ? 'active' : ''}" data-pick="${b.id}">
+        <div class="pcHead">
+          <strong><i class="swatch" style="background:#${b.color.toString(16).padStart(6, '0')}"></i>${b.name}</strong>
+          <span class="catChip">${this._vehicleCategory(b)}</span>
+        </div>
+        <small>${b.engineLabel}</small>
+        <div class="statBars">
+          <div class="statLine"><span>SPD</span><div class="statTrack"><i class="statFill" style="width:${b.statSpeed}%"></i></div></div>
+          <div class="statLine"><span>ACC</span><div class="statTrack"><i class="statFill" style="width:${b.statAccel}%"></i></div></div>
+          <div class="statLine"><span>GRIP</span><div class="statTrack"><i class="statFill" style="width:${b.statHandling}%"></i></div></div>
+        </div>
+      </button>`
+    ).join('');
+
+    this.overlay.innerHTML = `
+      <div class="modalCard garageModal">
+        <div class="gmHead">
+          <div>
+            <h2>Select Vehicle</h2>
+            <p class="modalSub">All 11 rides · Custom 007 plates &amp; unique sounds</p>
+          </div>
+          <button class="secBtn" data-close-garage="1">Done</button>
+        </div>
+        <div class="pickerGrid">${cardsHtml}</div>
+      </div>
+    `;
+
+    this.overlay.querySelectorAll('[data-pick]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.cb.onSelectBike(Number(el.getAttribute('data-pick')));
+        this.showTitle(settings);
+      })
+    );
+    this.overlay.querySelector('[data-close-garage]')?.addEventListener('click', () => this.showTitle(settings));
   }
 
   showPause(settings) {

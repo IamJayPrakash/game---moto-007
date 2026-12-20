@@ -281,6 +281,14 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (state === 'title' && (code === 'ArrowLeft' || code === 'ArrowRight')) {
+    const idx = BIKES.findIndex((b) => b.id === settings.bikeId);
+    const nextIdx = (idx + (code === 'ArrowRight' ? 1 : -1) + BIKES.length) % BIKES.length;
+    rebuildPlayerBike(BIKES[nextIdx].id);
+    hud.showTitle(settings);
+    return;
+  }
+
   if (code === 'Escape') {
     if (state === 'playing' || state === 'countdown' || state === 'paused') togglePause();
   } else if (code === 'KeyC' && (state === 'playing' || state === 'countdown')) {
