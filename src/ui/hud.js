@@ -21,6 +21,7 @@ export class HUD {
     this.elChrono = document.getElementById('chrono');
     this.elBestNote = document.getElementById('bestNote');
     this.elTopCenter = document.getElementById('topCenter');
+    this.elTurnWarn = document.getElementById('turnWarn');
     this.elTcLabel = document.getElementById('tcLabel');
     this.elTcValue = document.getElementById('tcValue');
     this.elTcSub = document.getElementById('tcSub');
@@ -111,6 +112,10 @@ export class HUD {
 
   showHUD(show) {
     this.hud.hidden = !show;
+    if (!show && this.elTurnWarn) {
+      this.elTurnWarn.hidden = true;
+      this.elTurnWarn.textContent = '';
+    }
   }
 
   setSignal(text) {
@@ -154,9 +159,48 @@ export class HUD {
       if (this.bannerTimer <= 0) this.elStageBanner.textContent = '';
     }
     this.elNext.textContent = stIdx < STAGES.length - 1 ? nextSt.name : 'Finish';
-    const remKm = Math.max(0, (this.route.length - bike.s) / 1000);
-    this.elRemain.textContent = `${remKm.toFixed(1)} km`;
-    this.elProgress.style.width = `${((bike.s / this.route.length) * 100).toFixed(1)}%`;
+    const finishDist = Math.max(0, (this.route.length - 18) - bike.s);
+    const remKm = finishDist / 1000;
+    this.elRemain.textContent = finishDist < 1000 ? `${Math.round(finishDist)} m` : `${remKm.toFixed(1)} km`;
+    this.elProgress.style.width = `${Math.min(100, (bike.s / (this.route.length - 18)) * 100).toFixed(1)}%`;
+
+    // Upcoming finish countdown or sharp-curve warning pill (Strada-style!)
+    if (this.elTurnWarn) {
+      if (finishDist <= 550 && finishDist > 0) {
+        const label =
+          finishDist <= 80 ? 'FINISH LINE'
+            : finishDist <= 150 ? '100 m TO FINISH'
+              : finishDist <= 300 ? '250 m TO FINISH'
+                : '500 m TO FINISH';
+        this.elTurnWarn.textContent = label;
+        this.elTurnWarn.classList.add('finish');
+        this.elTurnWarn.hidden = false;
+      } else {
+        let maxCurv = 0;
+        let maxAbs = 0;
+        for (let off = 55; off <= 120; off += 16) {
+          const sp = this.route.sample(Math.min(this.route.length - 18, bike.s + off));
+          const ac = Math.abs(sp.curv);
+          if (ac > maxAbs) {
+            maxAbs = ac;
+            maxCurv = sp.curv;
+          }
+        }
+        if (maxAbs > 0.0034 && bike.getSpeedKmh() > 65) {
+          const dirLeft = maxCurv > 0;
+          const severe = maxAbs > 0.0046;
+          this.elTurnWarn.textContent = dirLeft
+            ? (severe ? '« HAIRPIN LEFT' : '« SHARP LEFT')
+            : (severe ? 'HAIRPIN RIGHT »' : 'SHARP RIGHT »');
+          this.elTurnWarn.classList.remove('finish');
+          this.elTurnWarn.hidden = false;
+        } else {
+          this.elTurnWarn.hidden = true;
+          this.elTurnWarn.textContent = '';
+          this.elTurnWarn.classList.remove('finish');
+        }
+      }
+    }
 
     // Standing / timer visibility
     this.elStanding.hidden = mode !== 'race';
@@ -507,11 +551,20 @@ export class HUD {
     });
   }
 
-  showFinish({ mode, time, rank, isNewBest, topSpeedKmh, units }) {
+  showFinish({ mode, time, rank, isNewBest, topSpeedKmh, units, standings = [] }) {
     this.overlay.hidden = false;
     this.overlay.className = 'center';
+    if (this.elTurnWarn) this.elTurnWarn.hidden = true;
     const spd = Math.round(units === 'mph' ? topSpeedKmh * 0.621371 : topSpeedKmh);
     const title = mode === 'race' ? (rank === 1 ? 'Victory!' : `Finished P${rank}`) : 'Starlight Point';
+    const standingsHtml = mode === 'race' && standings.length
+      ? `<div class="standingsList">${standings
+          .map((row, idx) => {
+            const gapLabel = row.gapText;
+            return `<div class="stRow ${row.isYou ? 'you' : ''}"><span class="pos">P${idx + 1}</span><span class="name">${row.name}</span><span class="gap">${gapLabel}</span></div>`;
+          })
+          .join('')}</div>`
+      : '';
     this.overlay.innerHTML = `
       <div class="modalCard">
         <h2>${title}</h2>
@@ -521,6 +574,7 @@ export class HUD {
           <div class="resultStat"><span>${mode === 'race' ? 'Place' : 'Mode'}</span><strong>${mode === 'race' ? `${rank} / 6` : MODES[mode].label}</strong></div>
           <div class="resultStat"><span>Top ${units.toUpperCase()}</span><strong>${spd}</strong></div>
         </div>
+        ${standingsHtml}
         <div class="modalActions">
           <button class="secBtn" data-home="1">Garage</button>
           <button class="actionBtn" style="padding:10px 26px;font-size:14px;" data-restart="1">Ride Again</button>

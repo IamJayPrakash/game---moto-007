@@ -489,6 +489,27 @@ export class MotoAudio {
     this.playPop(1.0);
   }
 
+  /** Celebratory chord chime when crossing the checkered finish arch */
+  playFinish() {
+    if (!this.initialized || !this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+    notes.forEach((freq, i) => {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = i === notes.length - 1 ? 'triangle' : 'sine';
+      const t0 = now + i * 0.095;
+      o.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(i === notes.length - 1 ? 0.24 : 0.16, t0 + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.85);
+      o.connect(g);
+      g.connect(this.comp);
+      o.start(t0);
+      o.stop(t0 + 0.9);
+    });
+  }
+
   update({ dt = 0.016, active, rpm, throttle, speedMs, slip, boostActive, shiftCut, scrape }) {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;

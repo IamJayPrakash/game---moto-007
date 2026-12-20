@@ -31,7 +31,7 @@ export class BikePhysics {
     this.wheelSpin = 0;
 
     this.gear = 1;
-    this.rpm = 1450;
+    this.rpm = this.spec?.idleRpm || 1450;
     this.shiftTimer = 0;
     this.popTimer = 0;
 
@@ -70,9 +70,10 @@ export class BikePhysics {
   }
 
   shiftUp() {
-    if (this.gear < 6 && this.shiftTimer <= 0) {
+    const maxGears = this.spec?.gearRatios?.length || 6;
+    if (this.gear < maxGears && this.shiftTimer <= 0) {
       this.gear++;
-      this.shiftTimer = 0.085;
+      this.shiftTimer = this.spec?.bodyStyle === 'cruiser' ? 0.14 : 0.085;
       this.popTimer = 0.19;
     }
   }
@@ -226,8 +227,9 @@ export class BikePhysics {
       this.s = 0;
       if (this.speed < 0) this.speed = 0;
     }
-    if (this.s >= this.route.length) {
-      this.s = this.route.length;
+    const finishS = this.route.length - 18; // Exact position of the checkered Finish Arch!
+    if (this.s >= finishS) {
+      this.s = finishS;
       this.finished = true;
     }
 
@@ -275,14 +277,15 @@ export class BikePhysics {
       : Math.max(0, (leanRatio - 0.78) * 2.1 + (brake > 0.7 && absSpd > 18 ? 0.55 : 0));
     this.slip += (Math.min(1, targetSlip) - this.slip) * Math.min(1, dt * 10);
 
-    // Wheelie & stoppie pitch physics
+    // Wheelie & stoppie pitch physics (classic cruisers stay planted & heavy!)
+    const pitchScale = spec.bodyStyle === 'cruiser' ? 0.36 : 1.0;
     let targetPitch = 0;
     if (throttle > 0.45 && this.gear <= 3 && absSpd > 5) {
-      targetPitch += (throttle - 0.35) * (0.24 - (this.gear - 1) * 0.065) * (this.boosting ? 1.45 : 1.0);
+      targetPitch += (throttle - 0.35) * (0.24 - (this.gear - 1) * 0.065) * (this.boosting ? 1.45 : 1.0) * pitchScale;
     }
-    if (this.boosting && absSpd > 12) targetPitch += 0.1;
+    if (this.boosting && absSpd > 12) targetPitch += 0.1 * pitchScale;
     if (brake > 0.25 && absSpd > 4) {
-      targetPitch -= brake * 0.14;
+      targetPitch -= brake * 0.14 * (spec.bodyStyle === 'cruiser' ? 0.65 : 1.0);
     }
     const pitchAcc = (targetPitch - this.pitch) * 26 - this.pitchVel * 7.5;
     this.pitchVel += pitchAcc * dt;
@@ -292,16 +295,19 @@ export class BikePhysics {
     // Wheel rotation
     this.wheelSpin += (this.speed / 0.315) * dt;
 
-    // 6-speed MotoGP RPM calculation
-    const ratio = spec.gearRatios[this.gear - 1] * spec.finalDrive;
-    const rawRpm = 1450 + Math.abs(this.speed) * ratio * 84;
-    const targetRpm = Math.min(spec.redlineRpm * 1.03, Math.max(1450, rawRpm));
-    this.rpm += (targetRpm - this.rpm) * Math.min(1, dt * 18);
+    // 5- or 6-speed RPM calculation (supports low-revving single-cylinder cruisers!)
+    const idleRpm = spec.idleRpm || 1450;
+    const maxGears = spec.gearRatios.length;
+    const rpmScale = spec.rpmScale || 84;
+    const ratio = spec.gearRatios[Math.min(this.gear, maxGears) - 1] * spec.finalDrive;
+    const rawRpm = idleRpm + Math.abs(this.speed) * ratio * rpmScale;
+    const targetRpm = Math.min(spec.redlineRpm * 1.03, Math.max(idleRpm, rawRpm));
+    this.rpm += (targetRpm - this.rpm) * Math.min(1, dt * (spec.bodyStyle === 'cruiser' ? 11 : 18));
 
     if (transmission === 'auto' && this.shiftTimer <= 0) {
       if (this.speed <= 0.5 && this.gear > 1) {
         this.gear = 1;
-      } else if (this.gear < 6 && this.rpm > spec.redlineRpm * 0.94 && throttle > 0.25) {
+      } else if (this.gear < maxGears && this.rpm > spec.redlineRpm * 0.94 && throttle > 0.25) {
         this.shiftUp();
       } else if (this.gear > 1 && this.rpm < spec.redlineRpm * 0.48 && absSpd > 2) {
         this.shiftDown();
@@ -351,6 +357,8 @@ export class RivalAI {
     this.worldY = 0;
     this.worldZ = 0;
     this.worldYaw = 0;
+    this.finished = false;
+    this.finishTime = null;
     this._sync();
   }
 
@@ -363,10 +371,12 @@ export class RivalAI {
     this.lean = 0;
     this.brake = 0;
     this.pitch = 0;
+    this.finished = false;
+    this.finishTime = null;
     this._sync();
   }
 
-  update(dt, playerS, started) {
+  update(dt, playerS, started, raceTime = 0) {
     if (!started) {
       this._sync();
       return;
@@ -399,7 +409,12 @@ export class RivalAI {
       this.pitch += (-0.07 - this.pitch) * Math.min(1, dt * 8);
     }
 
-    this.s = Math.min(this.route.length - 5, this.s + this.speed * dt);
+    const finishS = this.route.length - 18;
+    this.s = Math.min(finishS, this.s + this.speed * dt);
+    if (this.s >= finishS && !this.finished) {
+      this.finished = true;
+      this.finishTime = raceTime;
+    }
     // Hug the apex smoothly!
     const apexShift = -Math.sign(cur.curv) * Math.min(2.6, Math.abs(cur.curv) * 620);
     const targetD = Math.max(-ROAD_HALF_WIDTH + 1.2, Math.min(ROAD_HALF_WIDTH - 1.2, this.baseLane * 0.45 + apexShift));

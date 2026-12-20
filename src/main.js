@@ -6,7 +6,8 @@ import {
   loadSettings,
   saveSettings,
   loadBestRecord,
-  saveBestRecord
+  saveBestRecord,
+  formatTime
 } from './config.js';
 import { Route } from './world/route.js';
 import { WorldScene } from './world/scene.js';
@@ -176,7 +177,7 @@ function goHome() {
 
 function cycleCamera() {
   camIndex = (camIndex + 1) % CAM_NAMES.length;
-  hud.syncSettings(settings, CAM_NAMES[camIndex]);
+  hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
   // Hide rider helmet/torso inside onboard cam so view through windscreen is crystal clear!
   playerRig.riderPivot.visible = camIndex !== 1;
 }
@@ -212,7 +213,7 @@ const hud = new HUD(route, {
       settings.sound = !settings.sound;
       audio.setEnabled(settings.sound);
       saveSettings(settings);
-      hud.syncSettings(settings, CAM_NAMES[camIndex]);
+      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
     } else if (act === 'music') {
       settings.music = !settings.music;
       audio.setMusicEnabled(settings.music);
@@ -257,7 +258,7 @@ const hud = new HUD(route, {
       renderer.setPixelRatio(currentDpr);
       renderer.setSize(window.innerWidth, window.innerHeight, false);
     }
-    hud.syncSettings(settings, CAM_NAMES[camIndex]);
+    hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
   }
 });
 
@@ -269,6 +270,17 @@ window.addEventListener('keydown', (e) => {
   }
   keys.add(code);
 
+  if (code === 'Enter') {
+    if (state === 'title' || state === 'finished') {
+      e.preventDefault();
+      startRun();
+    } else if (state === 'paused') {
+      e.preventDefault();
+      togglePause();
+    }
+    return;
+  }
+
   if (code === 'Escape') {
     if (state === 'playing' || state === 'countdown' || state === 'paused') togglePause();
   } else if (code === 'KeyC' && (state === 'playing' || state === 'countdown')) {
@@ -278,7 +290,7 @@ window.addEventListener('keydown', (e) => {
       settings.sound = !settings.sound;
       audio.setEnabled(settings.sound);
       saveSettings(settings);
-      hud.syncSettings(settings, CAM_NAMES[camIndex]);
+      hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name);
     } else if (state === 'playing' || state === 'countdown') {
       hud.toggleMap();
     }
@@ -353,9 +365,45 @@ function readInput(dt) {
 function getRank() {
   let pos = 1;
   for (const r of rivals) {
-    if (r.s > bike.s) pos++;
+    if (bike.finished && r.finished) {
+      if (r.finishTime !== null && r.finishTime < raceTime) pos++;
+    } else if (r.s > bike.s || (r.finished && !bike.finished)) {
+      pos++;
+    }
   }
   return pos;
+}
+
+function buildRaceStandings() {
+  const finishS = route.length - 18;
+  const entries = [
+    { name: 'You', isYou: true, s: bike.s, finished: true, finishTime: raceTime },
+    ...rivals.map((r) => ({
+      name: r.spec.name,
+      isYou: false,
+      s: r.s,
+      finished: r.finished,
+      finishTime: r.finishTime
+    }))
+  ];
+  entries.sort((a, b) => {
+    if (a.finished && b.finished) return (a.finishTime ?? Infinity) - (b.finishTime ?? Infinity);
+    if (a.finished !== b.finished) return a.finished ? -1 : 1;
+    return b.s - a.s;
+  });
+  const leader = entries[0];
+  return entries.map((e, i) => {
+    let gapText = '';
+    if (i === 0) {
+      gapText = e.finished ? formatTime(e.finishTime) : 'Leader';
+    } else if (e.finished && leader.finished) {
+      gapText = `+${(e.finishTime - leader.finishTime).toFixed(2)}s`;
+    } else {
+      const distGap = Math.max(1, Math.round(finishS - e.s));
+      gapText = `+${distGap} m`;
+    }
+    return { name: e.name, isYou: e.isYou, gapText };
+  });
 }
 
 function syncEntitiesToScene() {
@@ -585,7 +633,7 @@ function loop(now) {
     }
 
     if (settings.mode === 'race') {
-      for (const r of rivals) r.update(rawDt, bike.s, true);
+      for (const r of rivals) r.update(rawDt, bike.s, true, raceTime);
     }
     if (settings.mode === 'traffic') {
       traffic.update(rawDt, bike, {
@@ -651,14 +699,20 @@ function loop(now) {
         bestRecord = { time: raceTime, ghost: ghostSamples };
         saveBestRecord(settings.bikeId, raceTime, ghostSamples);
       }
+      const standings = settings.mode === 'race' ? buildRaceStandings() : [];
+      const rank = settings.mode === 'race' ? Math.max(1, standings.findIndex((e) => e.isYou) + 1) : getRank();
+      audio.playFinish();
+      audio.update({ dt: rawDt, active: false, rpm: 1450, throttle: 0, speedMs: 0, slip: 0, boostActive: 0, shiftCut: false, scrape: 0 });
+      hud.showHUD(false);
       hud.setSignal('');
       hud.showFinish({
         mode: settings.mode,
         time: raceTime,
-        rank: getRank(),
+        rank,
         isNewBest,
         topSpeedKmh,
-        units: settings.units
+        units: settings.units,
+        standings
       });
     }
   }

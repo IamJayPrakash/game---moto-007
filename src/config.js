@@ -226,6 +226,46 @@ export const BIKES = [
     statSpeed: 93,
     statAccel: 93,
     statHandling: 92
+  },
+  {
+    id: 6,
+    name: 'Enfield 350',
+    engineLabel: '349cc Long-Stroke Single',
+    bodyStyle: 'cruiser',
+    layout: 'S1',
+    voice: 'enfield_thump',
+    aero: 'classic',
+    exhaust: 'peashooter',
+    tailAero: 'clean',
+    noseShape: 'round',
+    color: 0x16382b,       // Classic Royal Green
+    accent: 0xd4a442,      // Hand-painted Antique Gold pinstripe
+    frameColor: 0x15181c,  // Gloss black double-cradle steel frame
+    wheelRim: 0xd8dde4,    // Polished chrome wire rims
+    forkColor: 0x1b1e24,   // Black fork lowers + rubber gaiters
+    saddleColor: 0x5c341d, // Quilted vintage tan/brown leather
+    suitPrimary: 0x3b2619, // Vintage brown leather cruiser jacket
+    suitAccent: 0xd4a442,  // Brass zip & heritage stripe
+    helmetColor: 0x1a1e24, // Retro open-face matte black dome
+    helmetVisor: 0x26211c, // Vintage amber/smoke aviator lens
+    metalness: 0.46,
+    roughness: 0.22,
+    number: '350',
+    maxSpeedKmh: 192,
+    idleRpm: 920,
+    redlineRpm: 6200,
+    rpmScale: 34.0,
+    basePitch: 0.72,
+    accel: 0.96,
+    grip: 1.05,
+    leanMaxDeg: 38,
+    turnRate: 0.94,
+    brake: 0.94,
+    gearRatios: [2.95, 2.02, 1.52, 1.21, 1.00],
+    finalDrive: 2.86,
+    statSpeed: 48,
+    statAccel: 62,
+    statHandling: 74
   }
 ];
 
