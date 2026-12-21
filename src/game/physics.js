@@ -196,7 +196,7 @@ export class BikePhysics {
     // Turning rate: bikes lean into curves, 3/4-wheelers (buggy, auto, carriage, sidecar) steer crisply with gentle body roll!
     const signSpd = this.speed >= -0.1 ? 1 : -1;
     const absSpd = Math.abs(this.speed);
-    const isMultiWheel = spec.bodyStyle === 'buggy' || spec.bodyStyle === 'auto' || spec.bodyStyle === 'carriage' || spec.bodyStyle === 'sidecar' || spec.bodyStyle === 'tractor' || spec.bodyStyle === 'trolley';
+    const isMultiWheel = spec.bodyStyle === 'buggy' || spec.bodyStyle === 'auto' || spec.bodyStyle === 'carriage' || spec.bodyStyle === 'sidecar' || spec.bodyStyle === 'tractor' || spec.bodyStyle === 'trolley' || spec.bodyStyle === 'corvette' || spec.bodyStyle === 'mustang';
     const turnAngle = isMultiWheel
       ? steerIn * 0.88 * (0.35 + 0.65 * steerScale) * (drift ? 1.10 : 1.0)
       : this.lean;

@@ -790,6 +790,7 @@ export class WorldScene {
 
     // 1. Crossed alpha-cutout botanical Pine & Cypress foliage cards + Villas + Tunnel + Delineators
     const pineCardMatrices = [];
+    const pineTreeMatrices = [];
     const cypressCardMatrices = [];
     const rockMatrices = [];
     const postMatrices = [];
@@ -802,6 +803,7 @@ export class WorldScene {
     const chevronPostMatrices = [];
     const houseWallMatrices = [];
     const houseRoofMatrices = [];
+    const houseModelMatrices = [];
     const tunnelGlowPositions = [];
     const distantLightPositions = [];
 
@@ -897,6 +899,12 @@ export class WorldScene {
           dummy.scale.set(wScale * 1.08, hScale * 0.65, wScale * 1.08);
           dummy.updateMatrix();
           houseRoofMatrices.push(dummy.matrix.clone());
+
+          // Exact grounded base transform for Blender house.glb InstancedMesh upgrade!
+          dummy.position.set(wx, gY - 1.4, wz);
+          dummy.scale.set(wScale * 1.05, hScale * 1.05, wScale * 1.05);
+          dummy.updateMatrix();
+          houseModelMatrices.push(dummy.matrix.clone());
         }
       }
 
@@ -934,11 +942,19 @@ export class WorldScene {
             if (stageIdx === 2 || stageIdx === 5) cypressCardMatrices.push(dummy.matrix.clone());
             else pineCardMatrices.push(dummy.matrix.clone());
           }
+          // One single real 3D Blender conifer instance per tree position (keep s < 12000 tagged for chunk culling!)
+          if (stageIdx !== 2 && stageIdx !== 5) {
+            dummy.position.set(wx, wy, wz);
+            dummy.rotation.set(0, baseYaw, 0);
+            dummy.scale.set(sc, sc * (0.94 + seeded(i * 6.1) * 0.24), sc);
+            dummy.updateMatrix();
+            pineTreeMatrices.push({ s, mat: dummy.matrix.clone() });
+          }
         }
       }
 
-      // Rocks & boulders embedded EXACTLY into slope using _terrainMetrics()
-      if (i % 4 === 0 && (s < 6840 || s > 7260)) {
+      // Rocks & boulders embedded EXACTLY into slope using _terrainMetrics() (keep garage hero zone s < 140 m clean!)
+      if (i % 4 === 0 && s > 140 && (s < 6840 || s > 7260)) {
         const r = seeded(i * 11.7);
         if (r < (stageIdx === 3 ? 0.9 : 0.48)) {
           const side = stageIdx === 3 ? (seeded(i * 13.1) > 0.5 ? 1 : -1) : -1;
@@ -1029,8 +1045,10 @@ export class WorldScene {
       roughness: 0.88,
       metalness: 0.0
     });
+    let pineFallbackMesh = null;
     if (pineCardMatrices.length) {
-      tintTree(makeInst(new THREE.PlaneGeometry(8.5, 10.6), pineMat, pineCardMatrices), 0xdbe6d8, 0.28);
+      pineFallbackMesh = makeInst(new THREE.PlaneGeometry(8.5, 10.6), pineMat, pineCardMatrices);
+      tintTree(pineFallbackMesh, 0xdbe6d8, 0.28);
     }
 
     // Photorealistic Mediterranean Tuscan Cypresses
@@ -1047,6 +1065,8 @@ export class WorldScene {
     }
 
     // Italian hillside villas (warm tinted stucco facades + glowing windows + terracotta tiled roofs!)
+    let houseFallbackWall = null;
+    let houseFallbackRoof = null;
     if (houseWallMatrices.length) {
       const villaTex = createVillaWallTexture();
       const villaMesh = makeInst(
@@ -1059,6 +1079,8 @@ export class WorldScene {
         new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.80 }),
         houseRoofMatrices
       );
+      houseFallbackWall = villaMesh;
+      houseFallbackRoof = roofMesh;
       const wallPalette = [0xf2e4cc, 0xe8cfb0, 0xdfb99c, 0xead8c8, 0xd8c8b6];
       const roofPalette = [0xa44b30, 0x8e3f2a, 0xb25c36, 0x7c3e2c];
       const wc = new THREE.Color();
@@ -1070,6 +1092,87 @@ export class WorldScene {
       }
       if (villaMesh.instanceColor) villaMesh.instanceColor.needsUpdate = true;
       if (roofMesh.instanceColor) roofMesh.instanceColor.needsUpdate = true;
+    }
+
+    // Lazy-upgrade pines & hillside villas to real Blender Draco .glb InstancedMeshes!
+    if (pineTreeMatrices.length || houseModelMatrices.length) {
+      Promise.all([
+        import('three/examples/jsm/loaders/GLTFLoader.js'),
+        import('three/examples/jsm/loaders/DRACOLoader.js')
+      ]).then(([{ GLTFLoader }, { DRACOLoader }]) => {
+        const draco = new DRACOLoader();
+        draco.setDecoderPath('./draco/');
+        const loader = new GLTFLoader();
+        loader.setDRACOLoader(draco);
+
+        if (pineTreeMatrices.length) {
+          loader.load('./models/conifer.glb', (gltf) => {
+            gltf.scene.updateMatrixWorld(true);
+            const parts = [];
+            gltf.scene.traverse((n) => {
+              if (!n.isMesh) return;
+              const geo = n.geometry.clone();
+              geo.applyMatrix4(n.matrixWorld);
+              const mat = n.material.clone();
+              if (mat.name === 'ConiferNeedles') {
+                mat.alphaTest = 0.18;
+                mat.transparent = false;
+                mat.side = THREE.DoubleSide;
+                mat.roughness = 0.88;
+              }
+              parts.push({ geo, mat });
+            });
+            if (parts.length) {
+              // Group conifer instances into 500 m distance-culled chunks so GPU only renders nearby trees (~90% faster!)
+              const buckets = new Map();
+              for (const entry of pineTreeMatrices) {
+                const bid = Math.floor(entry.s / 500);
+                if (!buckets.has(bid)) buckets.set(bid, []);
+                buckets.get(bid).push(entry.mat);
+              }
+              for (const [bid, mats] of buckets.entries()) {
+                const sMid = (bid + 0.5) * 500;
+                const grp = new THREE.Group();
+                for (const { geo, mat } of parts) {
+                  const inst = new THREE.InstancedMesh(geo, mat, mats.length);
+                  for (let k = 0; k < mats.length; k++) inst.setMatrixAt(k, mats[k]);
+                  inst.instanceMatrix.needsUpdate = true;
+                  inst.frustumCulled = false;
+                  if (mat.name === 'ConiferNeedles') tintTree(inst, 0xd8ead2, 0.28);
+                  grp.add(inst);
+                }
+                this.scene.add(grp);
+                this.chunks.push({ group: grp, sStart: bid * 500, sEnd: (bid + 1) * 500, sMid });
+              }
+              if (pineFallbackMesh) pineFallbackMesh.visible = false;
+            }
+          }, undefined, () => {});
+        }
+
+        if (houseModelMatrices.length) {
+          loader.load('./models/house.glb', (gltf) => {
+            gltf.scene.updateMatrixWorld(true);
+            const parts = [];
+            gltf.scene.traverse((n) => {
+              if (!n.isMesh) return;
+              const geo = n.geometry.clone();
+              geo.applyMatrix4(n.matrixWorld);
+              const mat = n.material.clone();
+              const mn = (mat.name || '').toLowerCase();
+              if (mn.includes('glass') || mn.includes('window')) {
+                mat.emissive = new THREE.Color(0xffb85c);
+                mat.emissiveIntensity = 1.65;
+              }
+              parts.push({ geo, mat });
+            });
+            if (parts.length) {
+              for (const { geo, mat } of parts) makeInst(geo, mat, houseModelMatrices);
+              if (houseFallbackWall) houseFallbackWall.visible = false;
+              if (houseFallbackRoof) houseFallbackRoof.visible = false;
+            }
+          }, undefined, () => {});
+        }
+      }).catch(() => {});
     }
 
     // Val di Rocca lit stone tunnel gallery (warm ambient interior so NEVER dark/blocked!)

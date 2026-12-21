@@ -19,6 +19,14 @@ import { HUD } from './ui/hud.js';
 
 const CAM_NAMES = ['Chase', 'Onboard', 'Wide'];
 
+// Global hook for sleek Garage "Loading 3D model…" pill (eliminates ugly box flashes!)
+let _modelLoadCount = 0;
+window.__setModelLoading = (loading) => {
+  _modelLoadCount = Math.max(0, _modelLoadCount + (loading ? 1 : -1));
+  const el = document.getElementById('modelLoading');
+  if (el) el.hidden = _modelLoadCount === 0;
+};
+
 const settings = loadSettings();
 const canvas = document.getElementById('world');
 
@@ -117,6 +125,7 @@ let camInit = false;
 // Input state (keyboard + touch)
 const keys = new Set();
 const touchHeld = new Set();
+let lookBackLocked = false;
 let steerSmooth = 0;
 
 function rebuildPlayerBike(bikeId) {
@@ -268,9 +277,6 @@ const hud = new HUD(route, {
       hud.syncSettings(settings, CAM_NAMES[camIndex], tr.name, audio.fmMode);
     } else if (act === 'loadMusic') {
       document.getElementById('musicFileInput')?.click();
-    } else if (act === 'boost') {
-      touchHeld.add('boost');
-      setTimeout(() => touchHeld.delete('boost'), 450);
     } else if (act === 'horn') {
       audio.playHornTap();
       if (settings.mode === 'traffic') {
@@ -367,25 +373,51 @@ window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'KeyH') audio.setHorn(false);
 });
+window.addEventListener('blur', () => {
+  keys.clear();
+  touchHeld.clear();
+  lookBackLocked = false;
+  audio.setHorn(false);
+  document.querySelectorAll('[data-hold].held').forEach((el) => el.classList.remove('held'));
+});
 
-// Touch hold controls
+// Touch / mouse hold controls (with quick-tap toggle support on Look-Back button!)
 document.querySelectorAll('[data-hold]').forEach((btn) => {
   const name = btn.getAttribute('data-hold');
+  let downAt = 0;
   const start = (e) => {
     e.preventDefault();
     audio.unlock();
+    downAt = performance.now();
     touchHeld.add(name);
     btn.classList.add('held');
   };
   const end = (e) => {
     e.preventDefault();
+    const heldMs = downAt ? performance.now() - downAt : 999;
+    downAt = 0;
     touchHeld.delete(name);
+    if (name === 'lookback' && btn.id === 'lookBackBtn' && heldMs < 240) {
+      lookBackLocked = !lookBackLocked;
+      btn.classList.toggle('held', lookBackLocked);
+      return;
+    }
+    if (name === 'lookback' && btn.id === 'lookBackBtn') {
+      lookBackLocked = false;
+    }
     btn.classList.remove('held');
   };
   btn.addEventListener('pointerdown', start);
   btn.addEventListener('pointerup', end);
   btn.addEventListener('pointercancel', end);
-  btn.addEventListener('pointerleave', end);
+  btn.addEventListener('pointerleave', (e) => {
+    if (touchHeld.has(name)) {
+      touchHeld.delete(name);
+      if (!(name === 'lookback' && lookBackLocked && btn.id === 'lookBackBtn')) {
+        btn.classList.remove('held');
+      }
+    }
+  });
 });
 
 // Resize handler
@@ -549,12 +581,12 @@ function updateCamera(dt, time) {
   if (state === 'title') {
     // Cinematic side-3/4 dusk showcase showing rider posture, sculpted fairings, winglets & wheels!
     const a = time * 0.16 + 1.88;
-    const isCarriage = playerSpec.bodyStyle === 'carriage' || playerSpec.bodyStyle === 'trolley';
+    const isCarriage = playerSpec.bodyStyle === 'carriage' || playerSpec.bodyStyle === 'trolley' || playerSpec.bodyStyle === 'corvette' || playerSpec.bodyStyle === 'mustang';
     const isSidecar = playerSpec.bodyStyle === 'sidecar' || playerSpec.bodyStyle === 'tractor';
-    const dist = isCarriage ? 5.6 : isSidecar ? 4.4 : 3.65;
+    const dist = (playerSpec.bodyStyle === 'corvette' || playerSpec.bodyStyle === 'mustang') ? 6.1 : isCarriage ? 5.6 : isSidecar ? 4.4 : 3.65;
     const cx = bike.worldX + Math.sin(a) * dist;
     const cz = bike.worldZ + Math.cos(a) * dist;
-    const cy = bike.worldY + (isCarriage ? 1.85 : isSidecar ? 1.45 : 1.18) + Math.sin(time * 0.35) * 0.10;
+    const cy = bike.worldY + ((playerSpec.bodyStyle === 'corvette' || playerSpec.bodyStyle === 'mustang') ? 1.75 : isCarriage ? 1.85 : isSidecar ? 1.45 : 1.18) + Math.sin(time * 0.35) * 0.10;
     camera.up.set(0, 1, 0);
     camera.position.set(cx, cy, cz);
     camera.lookAt(bike.worldX, bike.worldY + (isCarriage ? 1.05 : isSidecar ? 0.85 : 0.72), bike.worldZ + (playerSpec.bodyStyle === 'trolley' ? 0.65 : isCarriage ? -0.55 : -0.05));
@@ -569,6 +601,23 @@ function updateCamera(dt, time) {
   const rightX = Math.cos(bike.worldYaw);
   const rightZ = -Math.sin(bike.worldYaw);
   const spdNorm = Math.min(1, Math.abs(bike.speed) / 86);
+
+  const isLookBack = lookBackLocked || keys.has('KeyB') || keys.has('KeyV') || touchHeld.has('lookback');
+  if (isLookBack) {
+    // Rear / Back-View mirror camera — look straight behind to see chasing rivals & traffic!
+    const distBack = playerSpec.bodyStyle === 'mustang' || playerSpec.bodyStyle === 'corvette' ? 6.2 : 4.8;
+    const height = 1.68;
+    camera.up.set(0, 1, 0);
+    camera.position.set(bike.worldX + fwdX * distBack, bike.worldY + height, bike.worldZ + fwdZ * distBack);
+    camera.lookAt(bike.worldX - fwdX * 16, bike.worldY + 0.92, bike.worldZ - fwdZ * 16);
+    camera.fov = 62;
+    camera.updateProjectionMatrix();
+    playerRig.riderPivot.visible = true;
+    return;
+  }
+
+  // Ensure onboard cam stays unobstructed after exiting Look Back!
+  playerRig.riderPivot.visible = camIndex !== 1;
 
   if (camIndex === 1) {
     // Iconic MotoGP Onboard / Tank Cam (shows TFT dash, windscreen & leaning horizon!)
@@ -593,7 +642,7 @@ function updateCamera(dt, time) {
   }
 
   const isWide = camIndex === 2;
-  const distExtra = playerSpec.bodyStyle === 'trolley' ? 3.2 : playerSpec.bodyStyle === 'carriage' ? 1.8 : playerSpec.bodyStyle === 'tractor' ? 1.4 : playerSpec.bodyStyle === 'auto' ? 0.8 : 0;
+  const distExtra = playerSpec.bodyStyle === 'trolley' ? 3.2 : (playerSpec.bodyStyle === 'corvette' || playerSpec.bodyStyle === 'mustang') ? 2.2 : playerSpec.bodyStyle === 'carriage' ? 1.8 : playerSpec.bodyStyle === 'tractor' ? 1.4 : playerSpec.bodyStyle === 'auto' ? 0.8 : 0;
   const distBack = (isWide ? 6.6 : 4.55) + distExtra + spdNorm * 0.85 + bike.boostActive * 0.6;
   const height = (isWide ? 2.6 : 1.72) + (['carriage', 'auto', 'tractor', 'trolley'].includes(playerSpec.bodyStyle) ? 0.65 : 0);
   const sideBias = bike.lean * (isWide ? 0.8 : 0.55);

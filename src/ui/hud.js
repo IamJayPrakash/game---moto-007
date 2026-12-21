@@ -37,6 +37,7 @@ export class HUD {
     this.elRpmNeedle = document.getElementById('rpmNeedle');
     this.elBoostArc = document.getElementById('boostArc');
     this.elBoostBtn = document.getElementById('boostBtn');
+    this.elTouchBoostBtn = document.getElementById('touchBoostBtn');
     this.elGear = document.getElementById('gear');
     this.elSpeed = document.getElementById('speed');
     this.elUnits = document.getElementById('units');
@@ -316,10 +317,13 @@ export class HUD {
     const needleDeg = -135 + rpmNorm * 270;
     this.elRpmNeedle.setAttribute('transform', `rotate(${needleDeg.toFixed(1)} 132 132)`);
 
-    // Boost arc & flame button
+    // Boost arc & flame buttons (both dial icon & phone touch BOOST)
     this.elBoostArc.setAttribute('stroke-dasharray', `${(bike.boost * 100).toFixed(1)} 100`);
-    this.elBoostBtn.classList.toggle('ready', bike.boost > 0.15);
+    const boostReady = bike.boost > 0.15;
+    this.elBoostBtn.classList.toggle('ready', boostReady);
     this.elBoostBtn.classList.toggle('active', bike.boosting);
+    this.elTouchBoostBtn?.classList.toggle('ready', boostReady);
+    this.elTouchBoostBtn?.classList.toggle('active', bike.boosting);
 
     // Lean gauge
     const leanDeg = Math.round(bike.getLeanDeg());
@@ -473,6 +477,9 @@ export class HUD {
   }
 
   _vehicleCategory(b) {
+    if (b.bodyStyle === 'corvette' || b.bodyStyle === 'mustang') return 'Muscle Car';
+    if (b.bodyStyle === 'velocity') return 'Hover Bike';
+    if (b.bodyStyle === 'dieselpunk') return 'Dieselpunk';
     if (b.bodyStyle === 'buggy') return 'Off-Road';
     if (b.bodyStyle === 'auto') return '3-Wheeler';
     if (b.bodyStyle === 'carriage') return 'Carriage';
@@ -516,6 +523,7 @@ export class HUD {
         <div class="pillRow topModes">${modeHtml}</div>
       </div>
       <div class="menuGrid showroomBar">
+        <div id="modelLoading" class="modelLoadingChip" hidden><i class="spinDot"></i>Loading 3D model…</div>
         <div class="vehicleSpotlight">
           <button class="navArrow" data-bike="${prevId}" aria-label="Previous vehicle" title="Previous · ←">‹</button>
           <div class="spotBody">

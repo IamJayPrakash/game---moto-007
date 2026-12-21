@@ -1,6 +1,33 @@
 import * as THREE from 'three';
 import { createContactShadowTexture, createGlowTexture } from '../world/textures.js';
 
+const _glbCache = new Map();
+let _loadersPromise = null;
+function loadGlbModel(url) {
+  if (_glbCache.has(url)) return _glbCache.get(url);
+  if (!_loadersPromise) {
+    _loadersPromise = Promise.all([
+      import('three/examples/jsm/loaders/GLTFLoader.js'),
+      import('three/examples/jsm/loaders/DRACOLoader.js')
+    ]).then(([{ GLTFLoader }, { DRACOLoader }]) => {
+      const draco = new DRACOLoader();
+      draco.setDecoderPath('./draco/');
+      draco.preload();
+      const loader = new GLTFLoader();
+      loader.setDRACOLoader(draco);
+      return loader;
+    });
+  }
+  const p = _loadersPromise.then(
+    (loader) => new Promise((resolve, reject) => loader.load(url, (g) => resolve(g.scene), undefined, reject))
+  );
+  _glbCache.set(url, p);
+  return p;
+}
+function loadViperV4Glb() {
+  return loadGlbModel('./models/viper-v4.glb');
+}
+
 let _shadowTex = null;
 let _tailGlowTex = null;
 let _suitTexCache = new Map();
@@ -271,6 +298,21 @@ export function createBikeRig(spec, options = {}) {
   if (spec.bodyStyle === 'scooter') {
     return createScooterRig(spec, options);
   }
+  if (spec.bodyStyle === 'corvette' && !options.ghost) {
+    return createCorvetteRig(spec, options);
+  }
+  if (spec.bodyStyle === 'dieselpunk' && !options.ghost) {
+    return createDieselpunkRig(spec, options);
+  }
+  if (spec.bodyStyle === 'mustang' && !options.ghost) {
+    return createMustangRig(spec, options);
+  }
+  if (spec.bodyStyle === 'velocity' && !options.ghost) {
+    return createVelocityRig(spec, options);
+  }
+  if (spec.id === 0 && !options.ghost) {
+    return createDucatiV4Rig(spec, options);
+  }
   const isGhost = Boolean(options.ghost);
   const isLite = Boolean(options.lite);
   const aero = spec.aero || 'ducati';
@@ -284,6 +326,7 @@ export function createBikeRig(spec, options = {}) {
   leanPivot.add(pitchPivot);
   pitchPivot.add(body);
   root.add(leanPivot);
+  const procBody = body;
 
   const mat = (color, r = 0.2, m = 0.42, extra = {}) =>
     isGhost
@@ -463,7 +506,7 @@ export function createBikeRig(spec, options = {}) {
   hugger.rotation.z = Math.PI * 0.42;
   hugger.scale.set(1.0, 1.0, 1.45);
   hugger.position.set(0, wheelR, 0.72);
-  body.add(hugger);
+  procBody.add(hugger);
 
   // Glowing TFT dash
   const dashMat = new THREE.MeshBasicMaterial({ color: isGhost ? 0x62ecff : 0x101c2c });
@@ -799,7 +842,7 @@ export function createBikeRig(spec, options = {}) {
   screen.rotation.x = -0.78;
   screen.scale.set(aero === 'yamaha' ? 0.85 : 0.92, 1.38, 0.80);
   screen.position.set(0, 0.90, -0.58);
-  body.add(screen);
+  procBody.add(screen);
 
   // ==================== 6 DISTINCT MOTOGP EXHAUST STYLES ====================
   const flameMat = new THREE.MeshBasicMaterial({
@@ -4055,6 +4098,609 @@ function createScooterRig(spec, options = {}) {
       const fs = Math.max(boost, pop);
       flame.visible = fs > 0.05 && !isGhost;
       if (flame.visible) { flameMat.opacity = Math.min(0.6, fs * 0.65); flame.scale.set(1, 0.5 + fs * 0.7, 1); }
+    }
+  };
+}
+
+/**
+ * Showroom-grade Ducati Panigale V4 R sculpted rig for Viper R4 (id: 0).
+ * Real ExtrudeGeometry beveled side fairings, exposed V4 frame/engine/clutch,
+ * drilled floating Brembo rotors + gold calipers, curved cast-aluminum swingarm,
+ * Öhlins USD forks, biplane carbon aero winglets, twin titanium Akrapovič cans,
+ * MeshPhysicalMaterial Corsa Red clearcoat lacquer, and tucked leather MotoGP rider.
+ */
+/**
+ * Ducati Panigale V4 -> Viper R4 (Blender Draco .glb + exact hand-aligned MotoGP rider!)
+ */
+function createDucatiV4Rig(spec, options = {}) {
+  const isLite = Boolean(options.lite);
+  const root = new THREE.Group();
+  const leanPivot = new THREE.Group();
+  const pitchPivot = new THREE.Group();
+  pitchPivot.position.set(0, 0, 0.72);
+  const body = new THREE.Group();
+  body.position.set(0, 0, -0.72);
+  leanPivot.add(pitchPivot);
+  pitchPivot.add(body);
+  root.add(leanPivot);
+
+  const glbGroup = new THREE.Group();
+  glbGroup.visible = false;
+  body.add(glbGroup);
+  const steerPivot = new THREE.Group();
+  const frontWheel = new THREE.Group();
+  const rearWheel = new THREE.Group();
+  let glbSteer = null;
+  let glbFrontW = null;
+  let glbRearW = null;
+
+  const sPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.075), getPlate007Mat('white'));
+  sPlate.position.set(0, 0.79, 1.03); sPlate.rotation.x = -0.38;
+  glbGroup.add(sPlate);
+
+  if (!isLite) {
+    window.__setModelLoading?.(true);
+    loadViperV4Glb()
+      .then((scene) => {
+        const clone = scene.clone(true);
+        clone.traverse((n) => {
+          if (n.isMesh && n.material && n.material.isMeshStandardMaterial) {
+            n.material = n.material.clone();
+            if (n.material.name === 'DucatiCorsaRed') {
+              n.material.envMapIntensity = 1.85;
+            } else if (n.material.name === 'ClearWindscreen') {
+              n.material.transparent = true;
+              n.material.opacity = 0.42;
+              n.material.depthWrite = false;
+              n.material.side = THREE.DoubleSide;
+            } else if (n.material.name === 'BrushedSilver' || n.material.name === 'Chrome' || n.material.name === 'OhlinsGold') {
+              n.material.envMapIntensity = 1.6;
+            }
+          }
+        });
+        glbSteer = clone.getObjectByName('SteerPivot') || null;
+        glbFrontW = clone.getObjectByName('FrontWheel') || null;
+        glbRearW = clone.getObjectByName('RearWheel') || null;
+        glbGroup.add(clone);
+        glbGroup.visible = true;
+        riderPivot.visible = true;
+        window.__setModelLoading?.(false);
+      })
+      .catch(() => { window.__setModelLoading?.(false); });
+  }
+
+  // Soft wide grounded contact shadow
+  const shadowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.5, 2.95),
+    new THREE.MeshBasicMaterial({ map: _shadowTex, transparent: true, opacity: 0.72, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })
+  );
+  shadowMesh.rotation.x = -Math.PI / 2;
+  shadowMesh.position.y = 0.024;
+  root.add(shadowMesh);
+
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xff261b });
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0x0e1d30 });
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0x38d0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.42, 8), flameMat);
+  flame.rotation.x = Math.PI / 2; flame.position.set(0.14, 0.21, 0.48);
+  body.add(flame);
+
+  // Headlight road pool shader
+  let headBeam = null;
+  if (!isLite) {
+    const poolGeo = new THREE.PlaneGeometry(7.6, 28); poolGeo.rotateX(-Math.PI / 2);
+    headBeam = new THREE.Mesh(poolGeo, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: new THREE.Color(0xffe9bc) } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 uColor; varying vec2 vUv; void main(){ float w=mix(0.14,0.50,vUv.y); float s=smoothstep(1.0,0.12,abs(vUv.x-0.5)/w); float a=smoothstep(0.0,0.08,vUv.y)*smoothstep(1.0,0.16,vUv.y); gl_FragColor=vec4(uColor,s*a*0.26); }`
+    }));
+    headBeam.position.set(0, 0.045, -14.8); body.add(headBeam);
+  }
+
+  const tailGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending, depthWrite: false }));
+  tailGlow.scale.set(0.65, 0.44, 1); tailGlow.position.set(0, 0.98, 0.98); glbGroup.add(tailGlow);
+  const tailPool = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.8), new THREE.MeshBasicMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 }));
+  tailPool.rotation.x = -Math.PI / 2; tailPool.position.set(0, 0.04, 1.9); body.add(tailPool);
+
+  // ==================== ATHLETIC TUCKED LEATHER MOTOGP RIDER ====================
+  const riderPivot = new THREE.Group();
+  riderPivot.visible = false;
+  body.add(riderPivot);
+
+  const suitRed = new THREE.MeshStandardMaterial({ color: 0xcc1818, roughness: 0.48, metalness: 0.08 });
+  const suitBlk = new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.62, metalness: 0.06 });
+  const suitWht = new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.42, metalness: 0.06 });
+  const visorMat = new THREE.MeshPhysicalMaterial({ color: 0x0b111c, roughness: 0.04, metalness: 0.92, clearcoat: 1.0, envMapIntensity: 1.8 });
+
+  const thighGeo = makeMuscularLimb(0.078, 0.068, 0.054, 12);
+  const shinGeo = makeMuscularLimb(0.056, 0.050, 0.042, 12);
+  const uArmGeo = makeMuscularLimb(0.052, 0.046, 0.040, 12);
+  const fArmGeo = makeMuscularLimb(0.042, 0.038, 0.030, 12);
+  const torsoGeo = makeMuscularLimb(0.155, 0.142, 0.125, 14);
+
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.138, 12, 10), suitBlk);
+  pelvis.scale.set(1.12, 0.72, 1.00);
+  const torsoMesh = new THREE.Mesh(torsoGeo, suitRed);
+  torsoMesh.scale.set(1.14, 1.0, 0.76);
+  const hump = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.18, 6, 12), suitWht);
+  hump.scale.set(0.84, 1.0, 0.65);
+  const collar = new THREE.Mesh(new THREE.SphereGeometry(0.142, 12, 8), suitBlk);
+  collar.scale.set(1.22, 0.50, 0.76);
+  const shCapL = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), suitWht);
+  const shCapR = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), suitWht);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 1, 8), suitBlk);
+
+  // Seamless sculpted MotoGP helmet + wrap-around dark iridium visor!
+  const head = new THREE.Group();
+  const helmetTex = getHelmetTexture(0xf4f5f7, 0xcc1818, 0x0b111c);
+  const helmShell = new THREE.Mesh(
+    makeMotoGPHelmetGeometry(),
+    new THREE.MeshPhysicalMaterial({ map: helmetTex, roughness: 0.12, metalness: 0.25, clearcoat: 1.0, clearcoatRoughness: 0.05, envMapIntensity: 1.65 })
+  );
+  const visorGeo = new THREE.SphereGeometry(0.134, 22, 12, Math.PI * 1.15, Math.PI * 0.70, Math.PI * 0.30, Math.PI * 0.25);
+  const vPos = visorGeo.attributes.position;
+  for (let i = 0; i < vPos.count; i++) {
+    let vx = vPos.getX(i) * 0.902, vy = vPos.getY(i) * 0.952, vz = vPos.getZ(i);
+    if (vz < 0) vz -= 0.004 * (-vz / 0.134);
+    vPos.setXYZ(i, vx, vy, vz);
+  }
+  visorGeo.computeVertexNormals();
+  const visor = new THREE.Mesh(visorGeo, visorMat);
+  const gasket = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.013, 8, 16), suitBlk);
+  gasket.rotation.x = Math.PI / 2; gasket.position.y = -0.086;
+  head.add(helmShell, visor, gasket);
+
+  const uArmL = new THREE.Mesh(uArmGeo, suitRed); const fArmL = new THREE.Mesh(fArmGeo, suitBlk);
+  const uArmR = new THREE.Mesh(uArmGeo, suitRed); const fArmR = new THREE.Mesh(fArmGeo, suitBlk);
+  const elbL = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 8), suitWht);
+  const elbR = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 8), suitWht);
+  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.040, 8, 8), suitBlk);
+  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.040, 8, 8), suitBlk);
+  const thighL = new THREE.Mesh(thighGeo, suitBlk); const shinL = new THREE.Mesh(shinGeo, suitBlk);
+  const thighR = new THREE.Mesh(thighGeo, suitBlk); const shinR = new THREE.Mesh(shinGeo, suitBlk);
+  const kneeL = new THREE.Mesh(new THREE.SphereGeometry(0.056, 8, 8), suitRed);
+  const kneeR = new THREE.Mesh(new THREE.SphereGeometry(0.056, 8, 8), suitRed);
+  const bootL = new THREE.Mesh(new THREE.CapsuleGeometry(0.040, 0.10, 4, 8), suitBlk); bootL.rotation.x = Math.PI / 2;
+  const bootR = bootL.clone();
+  riderPivot.add(pelvis, torsoMesh, hump, collar, shCapL, shCapR, neck, head, uArmL, fArmL, uArmR, fArmR, elbL, elbR, handL, handR, thighL, shinL, thighR, shinR, kneeL, kneeR, bootL, bootR);
+
+  const _hip = new THREE.Vector3(), _sh = new THREE.Vector3(), _nk = new THREE.Vector3();
+  const _shL = new THREE.Vector3(), _shR = new THREE.Vector3();
+  const _elL = new THREE.Vector3(), _elR = new THREE.Vector3();
+  // Exact measured coordinates of ROY's Ducati Panigale V4 clip-on grips (Cilindro.018: y=0.913, z=-0.447, x=±0.29)
+  const _hl = new THREE.Vector3(-0.29, 0.913, -0.447), _hr = new THREE.Vector3(0.29, 0.913, -0.447);
+  const _pL = new THREE.Vector3(-0.20, 0.42, 0.22), _pR = new THREE.Vector3(0.20, 0.42, 0.22);
+  const _hipL = new THREE.Vector3(), _hipR = new THREE.Vector3(), _kL = new THREE.Vector3(), _kR = new THREE.Vector3();
+  const _hp = new THREE.Vector3();
+
+  const updatePose = ({ lean = 0, steer = 0, wheelSpin = 0, pitch = 0, brake = 0, boost = 0, pop = 0, tuck = 0.5 }) => {
+    leanPivot.rotation.z = -lean;
+    pitchPivot.rotation.x = pitch;
+    steerPivot.rotation.y = steer * 0.26;
+    frontWheel.rotation.x = -wheelSpin;
+    rearWheel.rotation.x = -wheelSpin;
+    if (glbSteer) glbSteer.rotation.y = steer * 0.26;
+    if (glbFrontW) glbFrontW.rotation.x = -wheelSpin;
+    if (glbRearW) glbRearW.rotation.x = -wheelSpin;
+
+    const absL = Math.min(1, Math.abs(lean) / 0.92);
+    const dir = Math.sign(lean) || 0;
+    const off = dir * absL * 0.145;
+    _hip.set(off, 0.78 - absL * 0.03, 0.24);
+    _sh.set(off * 1.48, 1.04 - tuck * 0.07 - absL * 0.04, -0.14 - tuck * 0.04);
+    _nk.set(off * 1.56, 1.12 - tuck * 0.08 - absL * 0.04, -0.23 - tuck * 0.04);
+
+    pelvis.position.copy(_hip);
+    alignLimb(torsoMesh, _hip, _sh);
+    _hp.lerpVectors(_hip, _sh, 0.56); _hp.y += 0.088; _hp.z += 0.035;
+    hump.position.copy(_hp); hump.rotation.x = -1.04 - tuck * 0.12;
+    collar.position.copy(_sh);
+    alignLimb(neck, _sh, _nk);
+    head.position.set(_nk.x, _nk.y + 0.065, _nk.z - 0.055);
+    head.rotation.set(-0.22 + tuck * 0.08, -dir * absL * 0.20, dir * absL * 0.12);
+
+    _shL.set(_sh.x - 0.155, _sh.y - 0.015, _sh.z + 0.02);
+    _shR.set(_sh.x + 0.155, _sh.y - 0.015, _sh.z + 0.02);
+    shCapL.position.copy(_shL); shCapR.position.copy(_shR);
+    _elL.set(_shL.x - 0.085, (_shL.y + _hl.y) * 0.5 - 0.03, (_shL.z + _hl.z) * 0.5 + 0.07);
+    _elR.set(_shR.x + 0.085, (_shR.y + _hr.y) * 0.5 - 0.03, (_shR.z + _hr.z) * 0.5 + 0.07);
+    alignLimb(uArmL, _shL, _elL); alignLimb(fArmL, _elL, _hl);
+    alignLimb(uArmR, _shR, _elR); alignLimb(fArmR, _elR, _hr);
+    elbL.position.copy(_elL); elbR.position.copy(_elR);
+    handL.position.copy(_hl); handR.position.copy(_hr);
+
+    _hipL.set(_hip.x - 0.105, _hip.y - 0.02, _hip.z - 0.02);
+    _hipR.set(_hip.x + 0.105, _hip.y - 0.02, _hip.z - 0.02);
+    const kOutL = dir < 0 ? 0.18 * absL : 0;
+    const kOutR = dir > 0 ? 0.18 * absL : 0;
+    _kL.set(-0.205 - kOutL, 0.59 - (dir < 0 ? 0.09 * absL : 0), -0.04);
+    _kR.set(0.205 + kOutR, 0.59 - (dir > 0 ? 0.09 * absL : 0), -0.04);
+    alignLimb(thighL, _hipL, _kL); alignLimb(shinL, _kL, _pL);
+    alignLimb(thighR, _hipR, _kR); alignLimb(shinR, _kR, _pR);
+    kneeL.position.copy(_kL); kneeR.position.copy(_kR);
+    bootL.position.set(_pL.x, _pL.y + 0.015, _pL.z - 0.05);
+    bootR.position.set(_pR.x, _pR.y + 0.015, _pR.z - 0.05);
+
+    const bOn = brake > 0.12;
+    tailMat.color.setHex(bOn ? 0xff6b44 : 0xff2218);
+    tailGlow.material.opacity = bOn ? 0.88 : 0.44;
+    tailPool.material.opacity = bOn ? 0.56 : 0.25;
+    dashMat.color.setHex(boost > 0.2 ? 0x38d0ff : 0x102840);
+    const fs = Math.max(boost, pop);
+    flame.visible = fs > 0.04;
+    if (flame.visible) { flameMat.opacity = Math.min(0.85, fs); flame.scale.set(1, 0.6 + fs * 0.9, 1); }
+  };
+
+  updatePose({});
+
+  return {
+    root, leanPivot, pitchPivot, body, steerPivot, frontWheel, rearWheel,
+    riderPivot, shadowMesh, tailMat, tailGlow, flame, flameMat, dashMat, headBeam,
+    updatePose
+  };
+}
+
+/**
+ * Corvette 427 Carmageddon Tuning (by Vyacheslav) — real Blender-converted Draco .glb!
+ */
+function createCorvetteRig(spec, options = {}) {
+  const isLite = Boolean(options.lite);
+  const root = new THREE.Group();
+  const leanPivot = new THREE.Group();
+  const pitchPivot = new THREE.Group();
+  const body = new THREE.Group();
+  leanPivot.add(pitchPivot); pitchPivot.add(body); root.add(leanPivot);
+
+  const shadowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.6, 4.9),
+    new THREE.MeshBasicMaterial({ map: _shadowTex, transparent: true, opacity: 0.78, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })
+  );
+  shadowMesh.rotation.x = -Math.PI / 2; shadowMesh.position.y = 0.025; root.add(shadowMesh);
+
+  // NO ugly box placeholder — sleek loading pill displays until Draco .glb finishes decoding!
+  const glbGroup = new THREE.Group();
+  body.add(glbGroup);
+  const p007 = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.20), getPlate007Mat('white'));
+  p007.position.set(0, 0.44, 2.13); glbGroup.add(p007);
+  glbGroup.visible = false;
+  window.__setModelLoading?.(true);
+
+  loadGlbModel('./models/corvette-427.glb').then((scene) => {
+    const clone = scene.clone(true);
+    clone.traverse((n) => {
+      if (n.isMesh && n.material && n.material.isMeshStandardMaterial) {
+        n.material = n.material.clone();
+        n.material.envMapIntensity = 1.65;
+        if (n.material.name.includes('window') || n.material.name.includes('glass')) {
+          n.material.transparent = true; n.material.opacity = 0.55; n.material.depthWrite = false;
+        }
+      }
+    });
+    glbGroup.add(clone);
+    glbGroup.visible = true;
+    window.__setModelLoading?.(false);
+  }).catch(() => { window.__setModelLoading?.(false); });
+
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xff281c });
+  const tailGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
+  tailGlow.scale.set(1.6, 0.55, 1); tailGlow.position.set(0, 0.58, 2.18); body.add(tailGlow);
+  const tailPool = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 4.2), new THREE.MeshBasicMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 }));
+  tailPool.rotation.x = -Math.PI / 2; tailPool.position.set(0, 0.04, 2.9); body.add(tailPool);
+
+  let headBeam = null;
+  if (!isLite) {
+    const poolGeo = new THREE.PlaneGeometry(8.8, 30); poolGeo.rotateX(-Math.PI / 2);
+    headBeam = new THREE.Mesh(poolGeo, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: new THREE.Color(0xffe9bc) } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 uColor; varying vec2 vUv; void main(){ float w=mix(0.18,0.52,vUv.y); float s=smoothstep(1.0,0.12,abs(vUv.x-0.5)/w); float a=smoothstep(0.0,0.08,vUv.y)*smoothstep(1.0,0.16,vUv.y); gl_FragColor=vec4(uColor,s*a*0.28); }`
+    }));
+    headBeam.position.set(0, 0.045, -16.2); body.add(headBeam);
+  }
+
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0x38d0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.35, 10), flameMat);
+  flame.rotation.x = Math.PI / 2; flame.position.set(0, 0.50, 2.68); body.add(flame);
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0xffdc70 });
+  const riderPivot = new THREE.Group(); body.add(riderPivot);
+
+  return {
+    root, leanPivot, pitchPivot, body, steerPivot: new THREE.Group(), frontWheel: new THREE.Group(), rearWheel: new THREE.Group(),
+    riderPivot, shadowMesh, tailMat, tailGlow, flame, flameMat, dashMat, headBeam,
+    updatePose({ lean = 0, pitch = 0, brake = 0, boost = 0, pop = 0 }) {
+      leanPivot.rotation.z = -lean * 0.45;
+      pitchPivot.rotation.x = pitch * 0.45;
+      const bOn = brake > 0.12;
+      tailMat.color.setHex(bOn ? 0xff6b44 : 0xff2218);
+      tailGlow.material.opacity = bOn ? 0.90 : 0.44;
+      tailPool.material.opacity = bOn ? 0.58 : 0.25;
+      const fs = Math.max(boost, pop);
+      flame.visible = fs > 0.04;
+      if (flame.visible) { flameMat.opacity = Math.min(0.92, fs); flame.scale.set(1, 0.7 + fs * 1.1, 1); }
+    }
+  };
+}
+
+/**
+ * Dieselpunk Motorbike (by TheAlex) — real FBX PBR textures converted to Draco .glb!
+ */
+function createDieselpunkRig(spec, options = {}) {
+  const isLite = Boolean(options.lite);
+  const root = new THREE.Group();
+  const leanPivot = new THREE.Group();
+  const pitchPivot = new THREE.Group();
+  pitchPivot.position.set(0, 0, 0.77);
+  const body = new THREE.Group();
+  body.position.set(0, 0, -0.77);
+  leanPivot.add(pitchPivot); pitchPivot.add(body); root.add(leanPivot);
+
+  const shadowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.5, 3.0),
+    new THREE.MeshBasicMaterial({ map: _shadowTex, transparent: true, opacity: 0.74, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })
+  );
+  shadowMesh.rotation.x = -Math.PI / 2; shadowMesh.position.y = 0.025; root.add(shadowMesh);
+
+  // NO ugly box placeholder — hide rider/bike until .glb arrives, show sleek loading pill!
+  const glbGroup = new THREE.Group();
+  body.add(glbGroup);
+  glbGroup.visible = false;
+  window.__setModelLoading?.(true);
+
+  loadGlbModel('./models/dieselpunk.glb').then((scene) => {
+    const clone = scene.clone(true);
+    clone.traverse((n) => {
+      if (n.isMesh && n.material && n.material.isMeshStandardMaterial) {
+        n.material = n.material.clone();
+        n.material.envMapIntensity = 1.45;
+      }
+    });
+    glbGroup.add(clone);
+    glbGroup.visible = true;
+    riderPivot.visible = true;
+    window.__setModelLoading?.(false);
+  }).catch(() => { window.__setModelLoading?.(false); });
+
+  // Rear "007" plate + brake light tucked flush to rear fender!
+  const p007 = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.09), getPlate007Mat('vintage'));
+  p007.position.set(0, 0.62, 0.99); p007.rotation.x = -0.22; glbGroup.add(p007);
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xff281c });
+  const tb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.042, 0.03), tailMat);
+  tb.position.set(0, 0.72, 0.96); body.add(tb);
+  const tailGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
+  tailGlow.scale.set(0.65, 0.42, 1); tailGlow.position.set(0, 0.72, 1.01); body.add(tailGlow);
+
+  let headBeam = null;
+  if (!isLite) {
+    const poolGeo = new THREE.PlaneGeometry(7.2, 26); poolGeo.rotateX(-Math.PI / 2);
+    headBeam = new THREE.Mesh(poolGeo, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: new THREE.Color(0xffdfa0) } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 uColor; varying vec2 vUv; void main(){ float w=mix(0.14,0.48,vUv.y); float s=smoothstep(1.0,0.12,abs(vUv.x-0.5)/w); float a=smoothstep(0.0,0.08,vUv.y)*smoothstep(1.0,0.16,vUv.y); gl_FragColor=vec4(uColor,s*a*0.26); }`
+    }));
+    headBeam.position.set(0, 0.045, -14.2); body.add(headBeam);
+  }
+
+  // Industrial rider locked directly onto measured Dieselpunk grips (y=1.129, z=-0.427, x=±0.42) & seat (y=0.718, z=0.496)!
+  const riderPivot = new THREE.Group();
+  riderPivot.visible = false;
+  const coatMat = new THREE.MeshStandardMaterial({ color: 0x4b3828, roughness: 0.72, metalness: 0.06 });
+  const gearMat = new THREE.MeshStandardMaterial({ color: 0x1e1d1c, roughness: 0.65, metalness: 0.12 });
+  const helmMat = new THREE.MeshStandardMaterial({ color: 0x3b352f, roughness: 0.36, metalness: 0.45 });
+  const gogMat = new THREE.MeshStandardMaterial({ color: 0xd9942a, roughness: 0.12, metalness: 0.85 });
+
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), gearMat);
+  pelvis.scale.set(1.12, 0.72, 1.0); pelvis.position.set(0, 0.80, 0.46);
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.32, 6, 10), coatMat);
+  torso.scale.set(1.12, 1.0, 0.74); torso.position.set(0, 1.06, 0.28); torso.rotation.x = -0.62;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 12), helmMat);
+  head.position.set(0, 1.33, 0.11);
+  const goggles = new THREE.Mesh(
+    new THREE.SphereGeometry(0.128, 14, 8, Math.PI * 1.15, Math.PI * 0.70, Math.PI * 0.30, Math.PI * 0.24),
+    gogMat
+  );
+  goggles.position.set(0, 1.33, 0.11);
+  const armGeo = makeMuscularLimb(0.050, 0.044, 0.036, 8);
+  const aL = new THREE.Mesh(armGeo, coatMat); alignLimb(aL, new THREE.Vector3(-0.18, 1.18, 0.18), new THREE.Vector3(-0.42, 1.129, -0.427));
+  const aR = new THREE.Mesh(armGeo, coatMat); alignLimb(aR, new THREE.Vector3(0.18, 1.18, 0.18), new THREE.Vector3(0.42, 1.129, -0.427));
+  const handGeo = new THREE.SphereGeometry(0.042, 8, 6);
+  const hL = new THREE.Mesh(handGeo, gearMat); hL.position.set(-0.42, 1.129, -0.427);
+  const hR = new THREE.Mesh(handGeo, gearMat); hR.position.set(0.42, 1.129, -0.427);
+  const legGeo = makeMuscularLimb(0.068, 0.058, 0.046, 8);
+  const lL = new THREE.Mesh(legGeo, gearMat); alignLimb(lL, new THREE.Vector3(-0.14, 0.78, 0.42), new THREE.Vector3(-0.24, 0.36, 0.16));
+  const lR = new THREE.Mesh(legGeo, gearMat); alignLimb(lR, new THREE.Vector3(0.14, 0.78, 0.42), new THREE.Vector3(0.24, 0.36, 0.16));
+  riderPivot.add(pelvis, torso, head, goggles, aL, aR, hL, hR, lL, lR);
+  body.add(riderPivot);
+
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffaa44, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.44, 8), flameMat);
+  flame.rotation.x = Math.PI / 2; flame.position.set(0.26, 0.36, 1.05); body.add(flame);
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0xffdc70 });
+
+  return {
+    root, leanPivot, pitchPivot, body, steerPivot: new THREE.Group(), frontWheel: new THREE.Group(), rearWheel: new THREE.Group(),
+    riderPivot, shadowMesh, tailMat, tailGlow, flame, flameMat, dashMat, headBeam,
+    updatePose({ lean = 0, pitch = 0, brake = 0, boost = 0, pop = 0 }) {
+      leanPivot.rotation.z = -lean;
+      pitchPivot.rotation.x = pitch * 0.75;
+      const bOn = brake > 0.12;
+      tailMat.color.setHex(bOn ? 0xff6b44 : 0xff2218);
+      tailGlow.material.opacity = bOn ? 0.88 : 0.44;
+      const fs = Math.max(boost, pop);
+      flame.visible = fs > 0.04;
+      if (flame.visible) { flameMat.opacity = Math.min(0.85, fs); flame.scale.set(1, 0.6 + fs * 0.8, 1); }
+    }
+  };
+}
+
+/**
+ * Mustang Shelby GT500 Eleanor 1967 -> Mustang GT6 (Draco .glb, zero block flash!)
+ */
+function createMustangRig(spec, options = {}) {
+  const isLite = Boolean(options.lite);
+  const root = new THREE.Group();
+  const leanPivot = new THREE.Group();
+  const pitchPivot = new THREE.Group();
+  const body = new THREE.Group();
+  leanPivot.add(pitchPivot); pitchPivot.add(body); root.add(leanPivot);
+
+  const shadowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.7, 5.2),
+    new THREE.MeshBasicMaterial({ map: _shadowTex, transparent: true, opacity: 0.78, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })
+  );
+  shadowMesh.rotation.x = -Math.PI / 2; shadowMesh.position.y = 0.025; root.add(shadowMesh);
+
+  const glbGroup = new THREE.Group();
+  glbGroup.visible = false;
+  body.add(glbGroup);
+  const p007 = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.20), getPlate007Mat('white'));
+  p007.position.set(0, 0.48, 2.28); glbGroup.add(p007);
+  window.__setModelLoading?.(true);
+
+  loadGlbModel('./models/mustang-gt6.glb').then((scene) => {
+    const clone = scene.clone(true);
+    clone.traverse((n) => {
+      if (n.isMesh && n.material && n.material.isMeshStandardMaterial) {
+        n.material = n.material.clone();
+        n.material.envMapIntensity = 1.75;
+        if ((n.material.name || '').toLowerCase().includes('window')) {
+          n.material.transparent = true; n.material.opacity = 0.56; n.material.depthWrite = false;
+        }
+      }
+    });
+    glbGroup.add(clone);
+    glbGroup.visible = true;
+    window.__setModelLoading?.(false);
+  }).catch(() => { window.__setModelLoading?.(false); });
+
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xff261c });
+  const tailGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.44, blending: THREE.AdditiveBlending, depthWrite: false }));
+  tailGlow.scale.set(1.65, 0.48, 1); tailGlow.position.set(0, 0.62, 2.34); body.add(tailGlow);
+  const tailPool = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 4.4), new THREE.MeshBasicMaterial({ map: _tailGlowTex, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 }));
+  tailPool.rotation.x = -Math.PI / 2; tailPool.position.set(0, 0.04, 3.0); body.add(tailPool);
+
+  let headBeam = null;
+  if (!isLite) {
+    const poolGeo = new THREE.PlaneGeometry(9.0, 32); poolGeo.rotateX(-Math.PI / 2);
+    headBeam = new THREE.Mesh(poolGeo, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: new THREE.Color(0xffe9bc) } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 uColor; varying vec2 vUv; void main(){ float w=mix(0.18,0.52,vUv.y); float s=smoothstep(1.0,0.12,abs(vUv.x-0.5)/w); float a=smoothstep(0.0,0.08,vUv.y)*smoothstep(1.0,0.16,vUv.y); gl_FragColor=vec4(uColor,s*a*0.28); }`
+    }));
+    headBeam.position.set(0, 0.045, -16.8); body.add(headBeam);
+  }
+
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffaa44, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.12, 1.0, 8), flameMat);
+  flame.rotation.x = Math.PI / 2; flame.position.set(0.55, 0.26, 2.55); body.add(flame);
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0xffdc70 });
+  const riderPivot = new THREE.Group(); body.add(riderPivot);
+
+  return {
+    root, leanPivot, pitchPivot, body, steerPivot: new THREE.Group(), frontWheel: new THREE.Group(), rearWheel: new THREE.Group(),
+    riderPivot, shadowMesh, tailMat, tailGlow, flame, flameMat, dashMat, headBeam,
+    updatePose({ lean = 0, pitch = 0, brake = 0, boost = 0, pop = 0 }) {
+      leanPivot.rotation.z = -lean * 0.4;
+      pitchPivot.rotation.x = pitch * 0.42;
+      const bOn = brake > 0.12;
+      tailMat.color.setHex(bOn ? 0xff6b44 : 0xff2218);
+      tailGlow.material.opacity = bOn ? 0.90 : 0.42;
+      tailPool.material.opacity = bOn ? 0.56 : 0.24;
+      const fs = Math.max(boost, pop);
+      flame.visible = fs > 0.04;
+      if (flame.visible) { flameMat.opacity = Math.min(0.88, fs); flame.scale.set(1, 0.7 + fs * 1.0, 1); }
+    }
+  };
+}
+
+/**
+ * Velocity 90 Sci-Fi Hover Bike (46.5 kB Draco .glb + glowing cyan anti-grav bob!)
+ */
+function createVelocityRig(spec, options = {}) {
+  const isLite = Boolean(options.lite);
+  const root = new THREE.Group();
+  const leanPivot = new THREE.Group();
+  const pitchPivot = new THREE.Group();
+  const body = new THREE.Group();
+  leanPivot.add(pitchPivot); pitchPivot.add(body); root.add(leanPivot);
+
+  const shadowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.7, 3.2),
+    new THREE.MeshBasicMaterial({ map: _shadowTex, transparent: true, opacity: 0.58, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })
+  );
+  shadowMesh.rotation.x = -Math.PI / 2; shadowMesh.position.y = 0.025; root.add(shadowMesh);
+
+  // Soft glowing cyan anti-gravity hover field under the chassis!
+  const hoverPool = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.8, 3.1),
+    new THREE.MeshBasicMaterial({
+      map: createGlowTexture('rgba(46,216,255,0.85)', 'rgba(18,120,255,0.18)'),
+      transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5
+    })
+  );
+  hoverPool.rotation.x = -Math.PI / 2; hoverPool.position.y = 0.04; root.add(hoverPool);
+
+  const glbGroup = new THREE.Group();
+  glbGroup.visible = false;
+  body.add(glbGroup);
+  const p007 = new THREE.Mesh(new THREE.PlaneGeometry(0.19, 0.095), getPlate007Mat('white'));
+  p007.position.set(0, 0.62, 1.32); p007.rotation.x = -0.25; glbGroup.add(p007);
+  window.__setModelLoading?.(true);
+
+  loadGlbModel('./models/velocity-90.glb').then((scene) => {
+    const clone = scene.clone(true);
+    clone.traverse((n) => {
+      if (n.isMesh && n.material && n.material.isMeshStandardMaterial) {
+        n.material = n.material.clone();
+        n.material.envMapIntensity = 1.65;
+      }
+    });
+    glbGroup.add(clone);
+    glbGroup.visible = true;
+    window.__setModelLoading?.(false);
+  }).catch(() => { window.__setModelLoading?.(false); });
+
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0x26c6ff });
+  const tailGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: createGlowTexture('rgba(64,220,255,0.95)', 'rgba(20,110,255,0.28)'),
+    transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  tailGlow.scale.set(0.95, 0.52, 1); tailGlow.position.set(0, 0.68, 1.35); body.add(tailGlow);
+
+  let headBeam = null;
+  if (!isLite) {
+    const poolGeo = new THREE.PlaneGeometry(7.8, 28); poolGeo.rotateX(-Math.PI / 2);
+    headBeam = new THREE.Mesh(poolGeo, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: new THREE.Color(0x9eeeff) } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 uColor; varying vec2 vUv; void main(){ float w=mix(0.14,0.48,vUv.y); float s=smoothstep(1.0,0.12,abs(vUv.x-0.5)/w); float a=smoothstep(0.0,0.08,vUv.y)*smoothstep(1.0,0.16,vUv.y); gl_FragColor=vec4(uColor,s*a*0.26); }`
+    }));
+    headBeam.position.set(0, 0.045, -14.8); body.add(headBeam);
+  }
+
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0x38d0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.15, 10), flameMat);
+  flame.rotation.x = Math.PI / 2; flame.position.set(0, 0.58, 1.82); body.add(flame);
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0x26c6ff });
+  const riderPivot = new THREE.Group(); body.add(riderPivot);
+
+  return {
+    root, leanPivot, pitchPivot, body, steerPivot: new THREE.Group(), frontWheel: new THREE.Group(), rearWheel: new THREE.Group(),
+    riderPivot, shadowMesh, tailMat, tailGlow, flame, flameMat, dashMat, headBeam,
+    updatePose({ lean = 0, pitch = 0, brake = 0, boost = 0, pop = 0 }) {
+      const t = performance.now() * 0.003;
+      body.position.y = Math.sin(t) * 0.045;
+      hoverPool.material.opacity = 0.45 + Math.sin(t * 2) * 0.12 + boost * 0.35;
+      leanPivot.rotation.z = -lean;
+      pitchPivot.rotation.x = pitch * 0.65;
+      tailGlow.material.opacity = brake > 0.12 ? 0.92 : 0.58;
+      const fs = Math.max(boost, pop);
+      flame.visible = fs > 0.04;
+      if (flame.visible) { flameMat.opacity = Math.min(0.95, fs); flame.scale.set(1, 0.7 + fs * 1.1, 1); }
     }
   };
 }
