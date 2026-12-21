@@ -285,10 +285,40 @@ export class MotoAudio {
     this.musicVolume = 0.50;
     this.faaahAudio = null;
     this.lastFaaahAt = 0;
+    this.garageAudio = null;
+    this.inGarage = true;
   }
 
   _targetMusicGain() {
-    return this.musicEnabled && !this.usingCustom && !this.fmMode ? this.musicVolume * 0.68 : 0;
+    return this.musicEnabled && !this.inGarage && !this.usingCustom && !this.fmMode ? this.musicVolume * 0.68 : 0;
+  }
+
+  _ensureGarageAudio() {
+    if (!this.garageAudio && typeof Audio !== 'undefined') {
+      const el = new Audio('./sports-car-royalty-free-music-and-sounds-storyblocks-audio-1-1.mp3');
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = this.musicVolume;
+      this.garageAudio = el;
+    }
+    return this.garageAudio;
+  }
+
+  setInGarage(flag) {
+    this.inGarage = Boolean(flag);
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.14);
+    }
+    this._syncCustomPlayback();
+  }
+
+  tryStartGarageMusic() {
+    if (!this.inGarage || !this.musicEnabled || !this.enabled) return;
+    const el = this._ensureGarageAudio();
+    if (!el) return;
+    el.volume = this.musicVolume;
+    const p = el.play();
+    if (p && typeof p.catch === 'function') p.catch(() => { /* waits for first gesture */ });
   }
 
   setSfxVolume(v) {
@@ -304,6 +334,7 @@ export class MotoAudio {
       this.musicGain.gain.setTargetAtTime(this._targetMusicGain(), this.ctx.currentTime, 0.06);
     }
     if (this.customAudio) this.customAudio.volume = this.musicVolume;
+    if (this.garageAudio) this.garageAudio.volume = this.musicVolume;
     if (this.fmAudio) this.fmAudio.volume = this.musicVolume * 0.85;
   }
 
@@ -478,6 +509,25 @@ export class MotoAudio {
   }
 
   _syncCustomPlayback() {
+    if (this.inGarage) {
+      if (this.customAudio) this.customAudio.pause();
+      if (this.fmAudio) this.fmAudio.pause();
+      if (this.musicEnabled && this.enabled) {
+        const gEl = this._ensureGarageAudio();
+        if (gEl) {
+          gEl.volume = this.musicVolume;
+          gEl.play().catch(() => {});
+        }
+      } else if (this.garageAudio) {
+        this.garageAudio.pause();
+      }
+      return;
+    }
+
+    if (this.garageAudio) {
+      this.garageAudio.pause();
+      this.garageAudio.currentTime = 0;
+    }
     if (this.fmAudio) {
       this.fmAudio.volume = this.musicVolume * 0.85;
       if (this.fmMode && this.musicEnabled && this.enabled) {

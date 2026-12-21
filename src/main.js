@@ -192,6 +192,7 @@ function setRivalsVisible(visible) {
 
 function startRun() {
   audio.unlock();
+  audio.setInGarage(false);
   bike.reset(26, 0);
   lastGear = bike.gear;
   topSpeedKmh = 0;
@@ -224,6 +225,7 @@ function startRun() {
 
 function goHome() {
   state = 'title';
+  audio.setInGarage(true);
   bike.reset(26, 0);
   setRivalsVisible(false);
   traffic.setVisible(false);
@@ -820,6 +822,15 @@ const FIXED_DT = 1 / 120;
 setRivalsVisible(false);
 syncEntitiesToScene();
 hud.showTitle(settings);
+audio.setInGarage(true);
+audio.tryStartGarageMusic();
+const _startGarageOnGesture = () => {
+  if (state === 'title') audio.tryStartGarageMusic();
+  window.removeEventListener('pointerdown', _startGarageOnGesture);
+  window.removeEventListener('keydown', _startGarageOnGesture);
+};
+window.addEventListener('pointerdown', _startGarageOnGesture, { passive: true });
+window.addEventListener('keydown', _startGarageOnGesture, { passive: true });
 if (_modelLoadCount === 0) {
   markBootReady();
 }
