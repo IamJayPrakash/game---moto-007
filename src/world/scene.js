@@ -3,6 +3,7 @@ import { SKY_PRESETS, QUALITY_PRESETS, ROAD_HALF_WIDTH, STAGES } from '../config
 import {
   createRoadTextures,
   createTerrainTexture,
+  createTerrainBumpTexture,
   createGlowTexture,
   createChevronTexture,
   createBannerTexture,
@@ -215,7 +216,7 @@ export class WorldScene {
     this.scene.add(this.sky);
   }
 
-  // Multi-layered atmospheric alpine mountain ridges with aerial sunset haze!
+  // Real 3D multi-ring heightfield alpine mountains (GTA 5 / PUBG Mobile slope-splatted terrain!)
   _initMountains() {
     this.mountainGroup = new THREE.Group();
     this.ridgeUniforms = {
@@ -223,82 +224,186 @@ export class WorldScene {
       uRim: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
       uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() }
     };
-    const layers = [
-      { radius: 780, base: -6, peak: 285, color: 0x3b3656, count: 160, seed: 1.3, haze: 0.56 },
-      { radius: 600, base: -22, peak: 195, color: 0x2f2842, count: 140, seed: 4.7, haze: 0.34 },
-      { radius: 460, base: -35, peak: 120, color: 0x221f30, count: 120, seed: 8.9, haze: 0.14 }
-    ];
-    const ridgeH = (a, seed) => {
-      const n1 = Math.sin(a * 3.0 + seed) * 0.42;
-      const n2 = Math.sin(a * 7.0 - seed * 1.4) * 0.28;
-      const n3 = Math.cos(a * 13.0 + seed * 2.1) * 0.17;
-      const n4 = Math.sin(a * 23.0 + seed * 0.7) * 0.09;
-      const n5 = Math.cos(a * 39.0 - seed * 3.1) * 0.04;
-      const raw = 0.48 + n1 + n2 + n3 + n4 + n5;
-      return Math.max(0.08, Math.min(1.0, raw * raw * 0.9 + 0.12));
+
+    // Deterministic 2D value noise + ridged multifractal heightfield (true concave valleys & sharp spurs!)
+    const hash2 = (x, y) => {
+      const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+      return n - Math.floor(n);
     };
-    for (const l of layers) {
-      const pos = [];
-      const ridgeT = [];
-      for (let i = 0; i < l.count; i++) {
-        const a0 = (i / l.count) * Math.PI * 2;
-        const a1 = ((i + 1) / l.count) * Math.PI * 2;
-        const h0 = l.base + l.peak * ridgeH(a0, l.seed);
-        const h1 = l.base + l.peak * ridgeH(a1, l.seed);
-        const x0 = Math.cos(a0) * l.radius, z0 = Math.sin(a0) * l.radius;
-        const x1 = Math.cos(a1) * l.radius, z1 = Math.sin(a1) * l.radius;
-        pos.push(x0, l.base - 140, z0, x1, l.base - 140, z1, x0, h0, z0);
-        ridgeT.push(0, 0, 1);
-        pos.push(x1, l.base - 140, z1, x1, h1, z1, x0, h0, z0);
-        ridgeT.push(0, 1, 1);
+    const noise2 = (x, y) => {
+      const ix = Math.floor(x), iy = Math.floor(y);
+      const fx = x - ix, fy = y - iy;
+      const ux = fx * fx * (3 - 2 * fx);
+      const uy = fy * fy * (3 - 2 * fy);
+      const a = hash2(ix, iy), b = hash2(ix + 1, iy);
+      const c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+    };
+    const ridgedFbm = (x, y) => {
+      let sum = 0, amp = 0.55, freq = 1.0, weight = 1.0;
+      for (let i = 0; i < 5; i++) {
+        let n = 1.0 - Math.abs(noise2(x * freq, y * freq) * 2.0 - 1.0);
+        n = n * n * weight;
+        weight = Math.max(0.25, Math.min(1.0, n * 1.6));
+        sum += n * amp;
+        freq *= 2.08;
+        amp *= 0.48;
       }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('aTop', new THREE.Float32BufferAttribute(ridgeT, 1));
-      const mat = new THREE.ShaderMaterial({
-        uniforms: {
-          uBase: { value: new THREE.Color(l.color) },
-          uHaze: { value: l.haze },
-          uFog: this.ridgeUniforms.uFog,
-          uRim: this.ridgeUniforms.uRim,
-          uSunDir: this.ridgeUniforms.uSunDir
-        },
-        vertexShader: /* glsl */ `
-          attribute float aTop;
-          varying float vTop;
-          varying vec3 vDir;
-          void main(){
-            vTop = aTop;
-            vDir = normalize(position);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          uniform vec3 uBase, uFog, uRim, uSunDir;
-          uniform float uHaze;
-          varying float vTop;
-          varying vec3 vDir;
-          void main(){
-            float sunProx = pow(max(dot(vDir, uSunDir), 0.0), 3.5);
-            // Subtle alpine rock contour bands & dusk forest base fading into warm misty ridge crest!
-            float bands = 0.90 + 0.10 * sin(vTop * 26.0 + vDir.x * 14.0);
-            vec3 baseTone = mix(uBase * 0.72, mix(uBase, uFog, uHaze), smoothstep(0.0, 0.86, vTop)) * bands;
-            // Vivid sunset alpenglow kissing mountain crests facing the sun!
-            vec3 col = baseTone + uRim * pow(vTop, 4.0) * (0.16 + sunProx * 0.55);
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.frustumCulled = false;
-      this.mountainGroup.add(mesh);
+      return sum;
+    };
+
+    // Polar 3D mountain ring: gentle foothills starting 170m out rising to dramatic 320m peaks at 800-1150m!
+    const segA = 160;
+    const segR = 26;
+    const rMin = 175;
+    const rMax = 1120;
+    const pos = [];
+    const uvs = [];
+    const idx = [];
+
+    for (let ir = 0; ir <= segR; ir++) {
+      const rt = ir / segR;
+      // Non-linear radial spacing gives extra vertex detail on closer rolling hills
+      const radius = rMin + (rMax - rMin) * (rt * 0.45 + rt * rt * 0.55);
+      // Rise naturally from foothills near the road up into sweeping alpine ranges, tapering softly at far rim
+      const envelope = Math.pow(Math.min(1, rt * 1.35), 1.45) * (1.0 - 0.16 * Math.pow(Math.max(0, (rt - 0.82) / 0.18), 2));
+      for (let ia = 0; ia <= segA; ia++) {
+        const a = (ia / segA) * Math.PI * 2;
+        const x = Math.cos(a) * radius;
+        const z = Math.sin(a) * radius;
+
+        // Ridged multifractal + gentle rolling foothill undulation (seamless 3D coords!)
+        const rid = ridgedFbm(x * 0.0024 + 4.2, z * 0.0024 - 1.8);
+        const hill = noise2(x * 0.0046 - 2.1, z * 0.0046 + 6.4);
+        const baseY = -36 + envelope * (62 + rid * 245 + hill * 74);
+        // Subtle spur variation so silhouettes have distinct Mt. Chiliad-style peaks & passes
+        const peaks = Math.max(0, rid - 0.42) * envelope * 135;
+        const y = ir === 0 ? -48 : baseY + peaks;
+
+        pos.push(x, y, z);
+        uvs.push(x * 0.006, z * 0.006);
+      }
     }
-    // Continuous distant valley floor plane beneath mountain ridges so there is NEVER empty air!
-    const floorGeo = new THREE.PlaneGeometry(2400, 2400);
+
+    const row = segA + 1;
+    for (let ir = 0; ir < segR; ir++) {
+      for (let ia = 0; ia < segA; ia++) {
+        const a = ir * row + ia;
+        const b = a + 1;
+        const c = a + row;
+        const d = c + 1;
+        // (b - a) x (c - a) = T_a x T_r = +Y upward normal, front faces visible from road!
+        idx.push(a, b, c);
+        idx.push(b, d, c);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals(); // True 3D lighting normals for real directional sunlight & shadow faces!
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uFog: this.ridgeUniforms.uFog,
+        uRim: this.ridgeUniforms.uRim,
+        uSunDir: this.ridgeUniforms.uSunDir
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vNormalW;
+        varying vec3 vWorld;
+        void main() {
+          vWorld = position;
+          vNormalW = normalize(normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uFog, uRim, uSunDir;
+        varying vec3 vNormalW;
+        varying vec3 vWorld;
+
+        float h2(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float n2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x),
+            mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+        float fbm3(vec2 p) {
+          return n2(p) * 0.55 + n2(p * 2.13 + vec2(7.1, 3.4)) * 0.30 + n2(p * 4.41 - vec2(2.7, 9.2)) * 0.15;
+        }
+
+        void main() {
+          vec3 N = normalize(vNormalW);
+          // True slope angle from real 3D normal (exact technique GTA 5 & PUBG Mobile use!)
+          float slope = 1.0 - clamp(N.y, 0.0, 1.0);
+          float h = vWorld.y;
+          float dist = length(vWorld.xz);
+
+          // Organic macro + fine terrain detail (zero repetitive stripes!)
+          float macro = fbm3(vWorld.xz * 0.0085);
+          float detail = fbm3(vWorld.xz * 0.042);
+
+          // Natural dusk foothills palette: olive-sage grass, dry golden pasture & dark pine slopes
+          vec3 grassLush = vec3(0.20, 0.25, 0.16);
+          vec3 grassDry  = vec3(0.32, 0.29, 0.20);
+          vec3 pineDark  = vec3(0.11, 0.16, 0.12);
+          vec3 grassCol  = mix(grassLush, grassDry, smoothstep(0.32, 0.72, macro));
+          grassCol = mix(grassCol, pineDark, smoothstep(0.45, 0.85, detail) * smoothstep(20.0, 120.0, h) * 0.55);
+
+          // Exposed weathered granite / sandstone cliff rock on steeper slopes
+          vec3 rockDark  = vec3(0.22, 0.21, 0.22);
+          vec3 rockLight = vec3(0.38, 0.35, 0.33);
+          vec3 rockCol   = mix(rockDark, rockLight, detail * 0.78 + macro * 0.22);
+
+          // Slope-driven grass-to-rock blending (steep faces expose real rock cliffs!)
+          float rockMask = smoothstep(0.22, 0.48, slope + (detail - 0.5) * 0.16)
+                         + smoothstep(145.0, 235.0, h) * 0.55;
+          vec3 albedo = mix(grassCol, rockCol, clamp(rockMask, 0.0, 1.0));
+
+          // Soft alpine snow caps only on the highest ledges where snow can settle
+          float snowMask = smoothstep(210.0, 275.0, h + (macro - 0.5) * 45.0)
+                         * smoothstep(0.58, 0.24, slope);
+          albedo = mix(albedo, vec3(0.76, 0.74, 0.76), snowMask * 0.78);
+
+          // Real directional golden-hour lighting + cool alpine sky ambient fill!
+          float ndl = max(dot(N, normalize(uSunDir)), 0.0);
+          float wrapLight = max(0.0, (dot(N, normalize(uSunDir)) + 0.28) / 1.28);
+          float skyFill = 0.5 + 0.5 * N.y;
+          vec3 sunTint = mix(vec3(0.24, 0.26, 0.38), uRim * 1.18, wrapLight);
+          vec3 lit = albedo * (sunTint * (0.48 + 0.88 * wrapLight) + vec3(0.18, 0.22, 0.34) * skyFill);
+
+          // Subtle warm rim glow on sun-facing crests
+          vec3 viewDir = normalize(-vWorld);
+          float rim = pow(1.0 - max(dot(N, viewDir), 0.0), 3.0) * max(dot(-viewDir, normalize(uSunDir)), 0.0);
+          lit += uRim * rim * 0.14;
+
+          // Smooth realistic aerial perspective haze matching horizon sky & fog!
+          float hazeT = 1.0 - exp(-pow(max(0.0, dist - 140.0) * 0.00145, 1.35));
+          vec3 col = mix(lit, uFog, clamp(hazeT * 0.86, 0.0, 0.90));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+
+    const terrainMesh = new THREE.Mesh(geo, mat);
+    terrainMesh.frustumCulled = false;
+    this.mountainGroup.add(terrainMesh);
+
+    // Continuous valley floor beneath the mountain ring so there is NEVER empty air
+    const floorGeo = new THREE.PlaneGeometry(2600, 2600);
     floorGeo.rotateX(-Math.PI / 2);
     this.valleyFloor = new THREE.Mesh(
       floorGeo,
-      new THREE.MeshBasicMaterial({ color: 0x262530, fog: true })
+      new THREE.MeshBasicMaterial({ color: 0x262922, fog: true })
     );
     this.valleyFloor.frustumCulled = false;
     this.scene.add(this.valleyFloor);
@@ -474,12 +579,15 @@ export class WorldScene {
     });
 
     const terrainTex = createTerrainTexture();
+    const terrainBump = createTerrainBumpTexture();
     this.terrainMat = new THREE.MeshStandardMaterial({
       map: terrainTex,
+      bumpMap: terrainBump,
+      bumpScale: 0.65,
       vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.03,
-      envMapIntensity: 0.55
+      roughness: 0.92,
+      metalness: 0.04,
+      envMapIntensity: 0.60
     });
 
     const railTex = createGuardrailTexture();

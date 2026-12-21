@@ -183,35 +183,95 @@ export function createGlowTexture(inner = 'rgba(255,220,165,1)', mid = 'rgba(255
 
 // Rich organic procedural alpine rock & meadow texture + subtle bump
 export function createTerrainTexture() {
+  const S = 512;
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = S;
+  c.height = S;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#5c6052';
-  ctx.fillRect(0, 0, 256, 256);
+  // Natural calm PUBG/GTA olive-earth base (no harsh striped banding!)
+  ctx.fillStyle = '#7e806e';
+  ctx.fillRect(0, 0, S, S);
 
-  // Soft strata & moss patches
-  for (let i = 0; i < 48; i++) {
-    const x = hash(i * 2.7) * 256;
-    const y = hash(i * 5.3) * 256;
-    const w = 18 + hash(i * 3.1) * 48;
-    const h = 8 + hash(i * 7.9) * 24;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(132, 118, 98, 0.25)' : 'rgba(54, 68, 46, 0.28)';
-    ctx.fillRect(x, y, w, h);
+  // Soft organic grass, dry earth, and weathered stone blotches (seamless wrap feel)
+  for (let i = 0; i < 240; i++) {
+    const x = hash(i * 4.7) * S;
+    const y = hash(i * 7.3) * S;
+    const r = 18 + hash(i * 1.9) * 56;
+    const pick = i % 4;
+    const col =
+      pick === 0
+        ? 'rgba(84, 102, 68, 0.22)'   // muted hillside grass
+        : pick === 1
+          ? 'rgba(138, 126, 102, 0.20)' // sunlit dry soil / ochre
+          : pick === 2
+            ? 'rgba(104, 102, 98, 0.24)' // weathered granite
+            : 'rgba(54, 58, 48, 0.20)';  // deep ground shade
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    g.addColorStop(0, col);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
   }
-  for (let i = 0; i < 4200; i++) {
-    const x = hash(i * 4.19) * 256;
-    const y = hash(i * 6.83) * 256;
-    const sz = 2 + Math.floor(hash(i * 9.7) * 4);
+
+  // Fine natural gravel, dirt & grass tuft micro-grain (looks crisp close up!)
+  for (let i = 0; i < 9500; i++) {
+    const x = hash(i * 4.19) * S;
+    const y = hash(i * 6.83) * S;
+    const sz = 1 + Math.floor(hash(i * 9.7) * 3);
     const v = hash(i * 11.3);
-    ctx.fillStyle = v > 0.55 ? 'rgba(116, 120, 96, 0.26)' : 'rgba(34, 34, 38, 0.28)';
+    ctx.fillStyle =
+      v > 0.72
+        ? 'rgba(176, 168, 148, 0.22)'
+        : v > 0.42
+          ? 'rgba(92, 102, 74, 0.22)'
+          : 'rgba(42, 42, 38, 0.24)';
     ctx.fillRect(x, y, sz, sz);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3.2, 3.2);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Organic soft grayscale bump map for subtle rocky/soil depth without artificial lines
+export function createTerrainBumpTexture() {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 160; i++) {
+    const x = hash(i * 2.9) * S;
+    const y = hash(i * 6.1) * S;
+    const r = 8 + hash(i * 4.3) * 26;
+    const tone = i % 2 === 0 ? 'rgba(210,210,210,0.22)' : 'rgba(55,55,55,0.22)';
+    const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+    g.addColorStop(0, tone);
+    g.addColorStop(1, 'rgba(128,128,128,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 3200; i++) {
+    const x = hash(i * 3.7) * S;
+    const y = hash(i * 8.1) * S;
+    const g = 60 + Math.floor(hash(i * 12.1) * 140);
+    ctx.fillStyle = `rgba(${g},${g},${g},0.35)`;
+    ctx.fillRect(x, y, 2, 2);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(12, 12);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.repeat.set(3.2, 3.2);
   return tex;
 }
 

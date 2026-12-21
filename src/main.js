@@ -17,25 +17,40 @@ import { TrafficManager } from './game/traffic.js';
 import { MotoAudio } from './audio/synth.js';
 import { HUD } from './ui/hud.js';
 
-const CAM_NAMES = ['Chase', 'Onboard', 'Wide'];
+const CAM_NAMES = ['Chase', 'Onboard', 'Wide', 'Hip / Tail', 'Left Side', 'Right Side', 'Front'];
 
-// Global hook for Forza Horizon-style checkered / zebra finish-flag loaders!
+// Live cinematic Sunset Pass boot progress controller
 let _modelLoadCount = 0;
 let _switchFlashTimer = null;
 let _bootDismissed = false;
+let _bootProgress = 18;
+const _elBootArc = document.getElementById('bootArc');
+const _elBootPct = document.getElementById('bootPct');
+const _elBootBar = document.getElementById('bootBarFill');
+const _elBootStatus = document.getElementById('bootStatus');
+
+function setBootProgress(pct, label) {
+  _bootProgress = Math.max(_bootProgress, Math.min(100, pct));
+  if (_elBootArc) _elBootArc.setAttribute('stroke-dasharray', `${((_bootProgress / 100) * 245).toFixed(1)} 327`);
+  if (_elBootPct) _elBootPct.textContent = `${Math.round(_bootProgress)}%`;
+  if (_elBootBar) _elBootBar.style.width = `${_bootProgress}%`;
+  if (_elBootStatus && label) _elBootStatus.textContent = label;
+}
+setBootProgress(24, 'INITIALIZING ENGINE…');
 
 function dismissBootLoader() {
   if (_bootDismissed) return;
   _bootDismissed = true;
+  setBootProgress(100, 'LIGHTS OUT · GO');
   const bl = document.getElementById('bootLoader');
   if (!bl) return;
-  const st = document.getElementById('bootStatus');
-  if (st) st.textContent = 'READY TO RIDE';
-  bl.classList.add('done');
-  setTimeout(() => bl.remove(), 520);
+  setTimeout(() => {
+    bl.classList.add('done');
+    setTimeout(() => bl.remove(), 600);
+  }, 180);
 }
 
-function flashVehicleLoader(label = 'LOADING VEHICLE…', ms = 360) {
+function flashVehicleLoader(label = 'LOADING MOTO…', ms = 360) {
   const el = document.getElementById('modelLoading');
   const txt = document.getElementById('modelLoadingText');
   if (txt) txt.textContent = label;
@@ -52,18 +67,20 @@ window.__setModelLoading = (loading) => {
   const el = document.getElementById('modelLoading');
   const txt = document.getElementById('modelLoadingText');
   if (_modelLoadCount > 0) {
-    if (txt) txt.textContent = 'LOADING 3D MODEL…';
+    if (txt) txt.textContent = 'LOADING MOTO…';
     if (el) el.hidden = false;
+    if (!_bootDismissed) setBootProgress(72, 'ROLLING OUT MOTO…');
   } else if (!_switchFlashTimer && el) {
     el.hidden = true;
   }
   // Dismiss the full-screen boot loader as soon as the initial bike finishes loading!
   if (!loading && _modelLoadCount === 0 && !_bootDismissed) {
+    setBootProgress(96, 'READY TO RIDE');
     setTimeout(dismissBootLoader, 240);
   }
 };
 // Guaranteed safety fallback so boot loader can never stick even on slow/offline networks
-setTimeout(dismissBootLoader, 2600);
+setTimeout(dismissBootLoader, 2900);
 
 const settings = loadSettings();
 const canvas = document.getElementById('world');
@@ -175,7 +192,7 @@ function rebuildPlayerBike(bikeId) {
   audio.setBikeSpec(playerSpec);
   bestRecord = loadBestRecord(bikeId);
 
-  flashVehicleLoader(`SWITCHING TO ${playerSpec.name.toUpperCase()}…`, 380);
+  flashVehicleLoader(`TUNING ${playerSpec.name.toUpperCase()}…`, 380);
   world.scene.remove(playerRig.root);
   playerRig = createBikeRig(playerSpec, { lite: false });
   world.scene.add(playerRig.root);
@@ -230,11 +247,19 @@ function goHome() {
   audio.update({ active: false, rpm: 1450, throttle: 0, speedMs: 0, slip: 0, boostActive: 0, shiftCut: false, scrape: 0 });
 }
 
-function cycleCamera() {
-  camIndex = (camIndex + 1) % CAM_NAMES.length;
+function setCameraIndex(nextIdx) {
+  camIndex = ((nextIdx % CAM_NAMES.length) + CAM_NAMES.length) % CAM_NAMES.length;
   hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
-  // Hide rider helmet/torso inside onboard cam so view through windscreen is crystal clear!
   playerRig.riderPivot.visible = camIndex !== 1;
+  camInit = false;
+  if (state === 'playing' || state === 'countdown') {
+    hud.setSignal(`CAM · ${CAM_NAMES[camIndex].toUpperCase()}`);
+    signalTimer = 1.0;
+  }
+}
+
+function cycleCamera() {
+  setCameraIndex(camIndex + 1);
 }
 
 function togglePause() {
@@ -385,6 +410,8 @@ window.addEventListener('keydown', (e) => {
     if (state === 'playing' || state === 'countdown' || state === 'paused') togglePause();
   } else if (code === 'KeyC' && (state === 'playing' || state === 'countdown')) {
     cycleCamera();
+  } else if ((state === 'playing' || state === 'countdown') && /^Digit[1-7]$/.test(code)) {
+    setCameraIndex(Number(code.slice(5)) - 1);
   } else if (code === 'KeyM') {
     if (e.shiftKey) {
       settings.sound = !settings.sound;
@@ -661,6 +688,10 @@ function updateCamera(dt, time) {
 
   // Ensure onboard cam stays unobstructed after exiting Look Back!
   playerRig.riderPivot.visible = camIndex !== 1;
+  camera.up.set(0, 1, 0);
+
+  const isFourWheel = ['corvette', 'mustang', 'carriage', 'trolley'].includes(playerSpec.bodyStyle);
+  const isWideVeh = isFourWheel || playerSpec.bodyStyle === 'sidecar' || playerSpec.bodyStyle === 'tractor' || playerSpec.bodyStyle === 'auto';
 
   if (camIndex === 1) {
     // Iconic MotoGP Onboard / Tank Cam (shows TFT dash, windscreen & leaning horizon!)
@@ -680,6 +711,68 @@ function updateCamera(dt, time) {
     camera.lookAt(tmpLook);
     camera.rotateZ(-bike.lean * 0.62); // thrilling horizon lean!
     camera.fov += (66 + spdNorm * 18 + bike.boostActive * 10 - camera.fov) * Math.min(1, dt * 8);
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  if (camIndex === 3) {
+    // Iconic MotoGP Hip / Tail-Cowl "Bum Cam" (right behind the rider's seat looking past elbows & apex!)
+    const hipBack = isFourWheel ? 2.85 : isWideVeh ? 2.15 : 1.38;
+    const hipH = isFourWheel ? 1.38 : 1.02;
+    const hipSide = Math.sin(bike.lean) * (isFourWheel ? 0.12 : 0.26);
+    camera.position.set(
+      bike.worldX - fwdX * hipBack + rightX * hipSide,
+      bike.worldY + hipH - Math.abs(bike.lean) * 0.10,
+      bike.worldZ - fwdZ * hipBack + rightZ * hipSide
+    );
+    camera.lookAt(
+      bike.worldX + fwdX * 24 + rightX * (hipSide * 0.55),
+      bike.worldY + 0.88 + bike.pitch * 2.5,
+      bike.worldZ + fwdZ * 24 + rightZ * (hipSide * 0.55)
+    );
+    camera.rotateZ(-bike.lean * 0.44);
+    camera.fov += (68 + spdNorm * 16 + bike.boostActive * 9 - camera.fov) * Math.min(1, dt * 9);
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  if (camIndex === 4 || camIndex === 5) {
+    // Dynamic Left-Side / Right-Side MotoGP Tracking Cam (shows leaning body, exhaust/clutch & rushing tarmac!)
+    const sgn = camIndex === 4 ? -1 : 1;
+    const sideDist = isFourWheel ? 3.55 : isWideVeh ? 2.85 : 2.15;
+    const backOff = isFourWheel ? 1.35 : 0.88;
+    const sideH = isFourWheel ? 1.28 : 0.96;
+    camera.position.set(
+      bike.worldX + rightX * (sgn * sideDist) - fwdX * backOff,
+      bike.worldY + sideH,
+      bike.worldZ + rightZ * (sgn * sideDist) - fwdZ * backOff
+    );
+    camera.lookAt(
+      bike.worldX + fwdX * 8.5,
+      bike.worldY + 0.78,
+      bike.worldZ + fwdZ * 8.5
+    );
+    camera.rotateZ(-bike.lean * 0.12);
+    camera.fov += (64 + spdNorm * 14 + bike.boostActive * 8 - camera.fov) * Math.min(1, dt * 8);
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  if (camIndex === 6) {
+    // Dramatic Low Front / Nose Broadcast Cam looking back across headlights & rider charging toward you!
+    const frontDist = isFourWheel ? 5.6 : isWideVeh ? 4.4 : 3.65;
+    const frontH = isFourWheel ? 1.36 : 1.08;
+    camera.position.set(
+      bike.worldX + fwdX * frontDist + rightX * (bike.lean * 0.35),
+      bike.worldY + frontH,
+      bike.worldZ + fwdZ * frontDist + rightZ * (bike.lean * 0.35)
+    );
+    camera.lookAt(
+      bike.worldX - fwdX * 6,
+      bike.worldY + 0.82,
+      bike.worldZ - fwdZ * 6
+    );
+    camera.fov += (56 + spdNorm * 12 + bike.boostActive * 6 - camera.fov) * Math.min(1, dt * 8);
     camera.updateProjectionMatrix();
     return;
   }
@@ -737,11 +830,12 @@ let currentFps = 60;
 const FIXED_DT = 1 / 120;
 
 // Boot straight into live dusk title scene!
+setBootProgress(58, 'BUILDING 12 KM PASS…');
 setRivalsVisible(false);
 syncEntitiesToScene();
 hud.showTitle(settings);
 if (_modelLoadCount === 0) {
-  // Initial bike is procedural (no async .glb) — dismiss after a brief stylish wipe
+  setBootProgress(96, 'READY TO RIDE');
   setTimeout(dismissBootLoader, 550);
 }
 
