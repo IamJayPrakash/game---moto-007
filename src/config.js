@@ -663,28 +663,44 @@ export const SKY_PRESETS = {
 
 export const QUALITY_PRESETS = {
   low: {
-    label: 'Low',
+    label: 'Low (Battery)',
     maxDpr: 1.0,
     viewAhead: 360,
     viewBehind: 70,
     shadows: false,
-    antialias: false
+    shadowSize: 512,
+    antialias: false,
+    exposure: 1.10
   },
   balanced: {
-    label: 'Balanced',
-    maxDpr: 1.3,
-    viewAhead: 520,
-    viewBehind: 90,
+    label: 'Balanced (Auto)',
+    maxDpr: 1.35,
+    viewAhead: 540,
+    viewBehind: 95,
     shadows: false,
-    antialias: true
+    shadowSize: 1024,
+    antialias: true,
+    exposure: 1.12
   },
   high: {
     label: 'High',
     maxDpr: 2.0,
-    viewAhead: 680,
-    viewBehind: 110,
+    viewAhead: 760,
+    viewBehind: 125,
     shadows: true,
-    antialias: true
+    shadowSize: 1024,
+    antialias: true,
+    exposure: 1.14
+  },
+  ultra: {
+    label: 'Ultra',
+    maxDpr: 2.5,
+    viewAhead: 1020,
+    viewBehind: 170,
+    shadows: true,
+    shadowSize: 2048,
+    antialias: true,
+    exposure: 1.16
   }
 };
 
@@ -697,7 +713,8 @@ export const MODES = {
 
 export const DEFAULT_SETTINGS = {
   quality: 'balanced',
-  fpsLimit: 60,
+  fpsLimit: 0,
+  adaptiveDpr: true,
   units: 'kmh',
   transmission: 'auto',
   sky: 'dusk',

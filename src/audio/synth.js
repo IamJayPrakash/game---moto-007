@@ -283,6 +283,8 @@ export class MotoAudio {
     this.fmLoading = false;
     this.sfxVolume = 0.78;
     this.musicVolume = 0.50;
+    this.faaahAudio = null;
+    this.lastFaaahAt = 0;
   }
 
   _targetMusicGain() {
@@ -1165,6 +1167,25 @@ export class MotoAudio {
     o.connect(g); g.connect(this.sfxGain);
     o.start(now); o.stop(now + 0.26);
     this.playPop(1.0);
+  }
+
+  /** Subtle, very quiet funny voice cue on road-boundary or traffic collisions */
+  playFaaah() {
+    if (!this.enabled || this.sfxVolume <= 0.01) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastFaaahAt < 1100) return; // debounce so scraping doesn't spam
+    this.lastFaaahAt = nowMs;
+    try {
+      if (!this.faaahAudio) {
+        this.faaahAudio = new Audio('./faaah.mp3');
+        this.faaahAudio.preload = 'auto';
+      }
+      // Deliberately kept very soft so it sits subtly beneath engine, music & impact SFX
+      this.faaahAudio.volume = Math.min(0.20, Math.max(0.04, this.sfxVolume * 0.20));
+      this.faaahAudio.currentTime = 0;
+      const p = this.faaahAudio.play();
+      if (p && typeof p.catch === 'function') p.catch(() => { /* ignore autoplay block */ });
+    } catch { /* ignore */ }
   }
 
   /** Celebratory chord chime when crossing the checkered finish arch */

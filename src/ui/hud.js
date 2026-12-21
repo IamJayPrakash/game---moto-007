@@ -642,12 +642,21 @@ export class HUD {
     this.overlay.innerHTML = `
       <div class="modalCard">
         <h2>Settings</h2>
-        <p class="modalSub">Tuned for smooth performance on laptops &amp; mobile.</p>
+        <p class="modalSub">Auto-fit by default — unlock High/Ultra graphics &amp; high refresh rates anytime.</p>
         <div class="settingRow"><span>Graphics Preset</span><select data-s="quality">${qOpts}</select></div>
+        <div class="settingRow"><span>Auto-Scale Resolution</span><select data-s="adaptiveDpr">
+          <option value="true" ${settings.adaptiveDpr !== false ? 'selected' : ''}>On (Auto-Fit FPS)</option>
+          <option value="false" ${settings.adaptiveDpr === false ? 'selected' : ''}>Off (Lock Sharpness)</option>
+        </select></div>
         <div class="settingRow"><span>Frame Limit</span><select data-s="fpsLimit">
-          <option value="60" ${settings.fpsLimit === 60 ? 'selected' : ''}>60 FPS</option>
+          <option value="0" ${settings.fpsLimit === 0 ? 'selected' : ''}>Auto (Display Rate)</option>
           <option value="30" ${settings.fpsLimit === 30 ? 'selected' : ''}>30 FPS (Battery)</option>
-          <option value="0" ${settings.fpsLimit === 0 ? 'selected' : ''}>Display Rate</option>
+          <option value="60" ${settings.fpsLimit === 60 ? 'selected' : ''}>60 FPS</option>
+          <option value="90" ${settings.fpsLimit === 90 ? 'selected' : ''}>90 FPS</option>
+          <option value="120" ${settings.fpsLimit === 120 ? 'selected' : ''}>120 FPS</option>
+          <option value="144" ${settings.fpsLimit === 144 ? 'selected' : ''}>144 FPS</option>
+          <option value="165" ${settings.fpsLimit === 165 ? 'selected' : ''}>165 FPS</option>
+          <option value="240" ${settings.fpsLimit === 240 ? 'selected' : ''}>240 FPS</option>
         </select></div>
         <div class="settingRow"><span>Time of Day</span><select data-s="sky">${skyOpts}</select></div>
         <div class="settingRow"><span>Speed Units</span><select data-s="units">
@@ -674,7 +683,7 @@ export class HUD {
     this.overlay.querySelectorAll('[data-s]').forEach((sel) => {
       sel.addEventListener('change', () => {
         const k = sel.getAttribute('data-s');
-        const v = k === 'fpsLimit' ? Number(sel.value) : sel.value;
+        const v = k === 'fpsLimit' ? Number(sel.value) : k === 'adaptiveDpr' ? sel.value === 'true' : sel.value;
         this.cb.onSettingChange(k, v);
       });
     });

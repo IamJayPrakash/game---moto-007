@@ -1454,6 +1454,19 @@ export class WorldScene {
     this.qualityPreset = QUALITY_PRESETS[qualityKey] || QUALITY_PRESETS.balanced;
     this.sun.castShadow = this.qualityPreset.shadows;
     this.renderer.shadowMap.enabled = this.qualityPreset.shadows;
+    if (this.qualityPreset.shadows && this.sun.shadow) {
+      const sz = this.qualityPreset.shadowSize || 1024;
+      if (this.sun.shadow.mapSize.x !== sz) {
+        this.sun.shadow.mapSize.set(sz, sz);
+        if (this.sun.shadow.map) {
+          this.sun.shadow.map.dispose();
+          this.sun.shadow.map = null;
+        }
+      }
+    }
+    if (typeof this.qualityPreset.exposure === 'number') {
+      this.renderer.toneMappingExposure = this.qualityPreset.exposure;
+    }
   }
 
   update(dt, time, camera, playerPos, playerS) {

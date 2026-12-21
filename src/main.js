@@ -147,6 +147,7 @@ let topSpeedKmh = 0;
 let lastGear = 1;
 let skidAccum = 0;
 let smokeAccum = 0;
+let wasScraping = false;
 
 // Ghost recording/playback
 let bestRecord = loadBestRecord(settings.bikeId);
@@ -193,6 +194,7 @@ function startRun() {
   raceTime = 0;
   ghostSamples = [];
   ghostRecordAccum = 0;
+  wasScraping = false;
   camInit = false;
 
   for (const r of rivals) r.reset();
@@ -339,12 +341,14 @@ const hud = new HUD(route, {
     if (key === 'sky') world.applySky(val);
     if (key === 'sfxVolume') audio.setSfxVolume(val);
     if (key === 'musicVolume') audio.setMusicVolume(val);
-    if (key === 'quality') {
-      world.applyQuality(val);
-      const q = QUALITY_PRESETS[val] || QUALITY_PRESETS.balanced;
+    if (key === 'quality' || key === 'adaptiveDpr') {
+      world.applyQuality(settings.quality);
+      const q = QUALITY_PRESETS[settings.quality] || QUALITY_PRESETS.balanced;
       currentDpr = Math.min(window.devicePixelRatio || 1, q.maxDpr);
       renderer.setPixelRatio(currentDpr);
       renderer.setSize(window.innerWidth, window.innerHeight, false);
+      camera.far = settings.quality === 'ultra' ? 1500 : 1300;
+      camera.updateProjectionMatrix();
     }
     hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
   }
@@ -763,12 +767,14 @@ function loop(now) {
     fpsAccum = 0;
     fpsFrames = 0;
     const q = QUALITY_PRESETS[settings.quality] || QUALITY_PRESETS.balanced;
-    if (currentFps < 38 && currentDpr > 0.78) {
-      currentDpr = Math.max(0.75, currentDpr - 0.1);
-      renderer.setPixelRatio(currentDpr);
-    } else if (currentFps > 57 && currentDpr < Math.min(window.devicePixelRatio || 1, q.maxDpr)) {
-      currentDpr = Math.min(window.devicePixelRatio || 1, q.maxDpr, currentDpr + 0.05);
-      renderer.setPixelRatio(currentDpr);
+    if (settings.adaptiveDpr !== false) {
+      if (currentFps < 38 && currentDpr > 0.78) {
+        currentDpr = Math.max(0.75, currentDpr - 0.1);
+        renderer.setPixelRatio(currentDpr);
+      } else if (currentFps > 57 && currentDpr < Math.min(window.devicePixelRatio || 1, q.maxDpr)) {
+        currentDpr = Math.min(window.devicePixelRatio || 1, q.maxDpr, currentDpr + 0.05);
+        renderer.setPixelRatio(currentDpr);
+      }
     }
   }
 
@@ -817,6 +823,13 @@ function loop(now) {
       accumulator -= FIXED_DT;
     }
 
+    // Subtle funny cue on hitting the road boundary / guardrail (edge-triggered + debounced!)
+    const isScraping = bike.scrapeIntensity >= 0.24 && Math.abs(bike.speed) > 4;
+    if (isScraping && !wasScraping) {
+      audio.playFaaah();
+    }
+    wasScraping = isScraping;
+
     if (settings.mode === 'race') {
       for (const r of rivals) r.update(rawDt, bike.s, true, raceTime);
     }
@@ -824,6 +837,7 @@ function loop(now) {
       traffic.update(rawDt, bike, {
         onHit: () => {
           audio.playImpact();
+          audio.playFaaah();
           hud.setSignal('IMPACT!');
           signalTimer = 0.65;
         },
@@ -839,7 +853,7 @@ function loop(now) {
     }
     if (settings.mode === 'time') {
       ghostRecordAccum += rawDt;
-      if (ghostRecordAccum >= 0.2) {
+      if (ghostRecordAccum >= 0.2 && ghostSamples.length < 1800) {
         ghostRecordAccum = 0;
         ghostSamples.push([Number(bike.s.toFixed(1)), Number(bike.d.toFixed(2)), Number(bike.lean.toFixed(2))]);
       }
