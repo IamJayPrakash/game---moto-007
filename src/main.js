@@ -16,38 +16,23 @@ import { BikePhysics, RivalAI } from './game/physics.js';
 import { TrafficManager } from './game/traffic.js';
 import { MotoAudio } from './audio/synth.js';
 import { HUD } from './ui/hud.js';
+import { createBootIntro } from './ui/bootIntro.js';
 
 const CAM_NAMES = ['Chase', 'Onboard', 'Wide', 'Hip / Tail', 'Left Side', 'Right Side', 'Front'];
 
-// Live cinematic Sunset Pass boot progress controller
+const settings = loadSettings();
+const bootIntro = createBootIntro(settings.sound);
+bootIntro.setProgress(16, 'INITIALIZING RACE ENGINE');
+
+// Vehicle-switch & real async 3D model loading coordinator
 let _modelLoadCount = 0;
 let _switchFlashTimer = null;
-let _bootDismissed = false;
-let _bootProgress = 18;
-const _elBootArc = document.getElementById('bootArc');
-const _elBootPct = document.getElementById('bootPct');
-const _elBootBar = document.getElementById('bootBarFill');
-const _elBootStatus = document.getElementById('bootStatus');
+let _bootReadyCalled = false;
 
-function setBootProgress(pct, label) {
-  _bootProgress = Math.max(_bootProgress, Math.min(100, pct));
-  if (_elBootArc) _elBootArc.setAttribute('stroke-dasharray', `${((_bootProgress / 100) * 245).toFixed(1)} 327`);
-  if (_elBootPct) _elBootPct.textContent = `${Math.round(_bootProgress)}%`;
-  if (_elBootBar) _elBootBar.style.width = `${_bootProgress}%`;
-  if (_elBootStatus && label) _elBootStatus.textContent = label;
-}
-setBootProgress(24, 'INITIALIZING ENGINE…');
-
-function dismissBootLoader() {
-  if (_bootDismissed) return;
-  _bootDismissed = true;
-  setBootProgress(100, 'LIGHTS OUT · GO');
-  const bl = document.getElementById('bootLoader');
-  if (!bl) return;
-  setTimeout(() => {
-    bl.classList.add('done');
-    setTimeout(() => bl.remove(), 600);
-  }, 180);
+function markBootReady() {
+  if (_bootReadyCalled) return;
+  _bootReadyCalled = true;
+  bootIntro.markReady();
 }
 
 function flashVehicleLoader(label = 'LOADING MOTO…', ms = 360) {
@@ -69,20 +54,18 @@ window.__setModelLoading = (loading) => {
   if (_modelLoadCount > 0) {
     if (txt) txt.textContent = 'LOADING MOTO…';
     if (el) el.hidden = false;
-    if (!_bootDismissed) setBootProgress(72, 'ROLLING OUT MOTO…');
+    if (!_bootReadyCalled) bootIntro.setProgress(86, 'PREPARING MOTORCYCLE');
   } else if (!_switchFlashTimer && el) {
     el.hidden = true;
   }
-  // Dismiss the full-screen boot loader as soon as the initial bike finishes loading!
-  if (!loading && _modelLoadCount === 0 && !_bootDismissed) {
-    setBootProgress(96, 'READY TO RIDE');
-    setTimeout(dismissBootLoader, 240);
+  // Real completion signal: initial Draco vehicle finished decoding!
+  if (!loading && _modelLoadCount === 0 && !_bootReadyCalled) {
+    markBootReady();
   }
 };
-// Guaranteed safety fallback so boot loader can never stick even on slow/offline networks
-setTimeout(dismissBootLoader, 2900);
+// Safety fallback so slow/offline networks can never stall the intro forever
+setTimeout(markBootReady, 4200);
 
-const settings = loadSettings();
 const canvas = document.getElementById('world');
 
 const initialQ = QUALITY_PRESETS[settings.quality] || QUALITY_PRESETS.balanced;
@@ -102,8 +85,11 @@ renderer.setSize(window.innerWidth, window.innerHeight, false);
 
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.15, 1300);
 
+bootIntro.setProgress(32, 'LOADING TRACK DATA');
 const route = new Route();
+bootIntro.setProgress(52, 'PREPARING RACE ENVIRONMENT');
 const world = new WorldScene(renderer, route, settings);
+bootIntro.setProgress(66, 'CALIBRATING PHYSICS');
 const audio = new MotoAudio();
 audio.setEnabled(settings.sound);
 audio.setMusicEnabled(settings.music);
@@ -117,6 +103,7 @@ audio.onTrackChange = (name, _on, fmMode) => {
 let playerSpec = BIKES.find((b) => b.id === settings.bikeId) || BIKES[0];
 audio.setBikeSpec(playerSpec);
 const bike = new BikePhysics(route, playerSpec);
+bootIntro.setProgress(78, 'PREPARING MOTORCYCLE');
 let playerRig = createBikeRig(playerSpec, { lite: false });
 world.scene.add(playerRig.root);
 
@@ -830,13 +817,11 @@ let currentFps = 60;
 const FIXED_DT = 1 / 120;
 
 // Boot straight into live dusk title scene!
-setBootProgress(58, 'BUILDING 12 KM PASS…');
 setRivalsVisible(false);
 syncEntitiesToScene();
 hud.showTitle(settings);
 if (_modelLoadCount === 0) {
-  setBootProgress(96, 'READY TO RIDE');
-  setTimeout(dismissBootLoader, 550);
+  markBootReady();
 }
 
 function loop(now) {

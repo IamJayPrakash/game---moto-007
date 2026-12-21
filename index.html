@@ -9,49 +9,33 @@
   <link rel="stylesheet" href="./src/styles.css" />
 </head>
 <body>
-  <!-- Cinematic Live Sunset Pass Boot Loader (pure CSS/SVG, 0 kB images) -->
-  <div id="bootLoader" role="status" aria-live="polite" aria-label="Loading Moto Sunset Pass">
-    <div class="bootSun" aria-hidden="true"></div>
-    <svg class="bootPeaks" viewBox="0 0 1440 220" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 220V142l115-58 102 44 138-72 128 62 112-38 145 58 122-86 144 74 118-52 132 60 184-68V220Z" fill="#181728" fill-opacity="0.72"/>
-      <path d="M0 220V164l98-36 124 46 164-62 142 54 136-48 168 62 148-56 154 52 146-44 160 54V220Z" fill="#0d111c"/>
-    </svg>
-    <div class="bootRoadWrap" aria-hidden="true">
-      <div class="bootRoad">
-        <div class="bootRoadLane"></div>
-      </div>
-    </div>
-    <div class="bootStreaks" aria-hidden="true">
-      <i></i><i></i><i></i><i></i>
-    </div>
+  <!-- Studio-grade MotoGP Broadcast Intro & Loading Sequence -->
+  <div id="bootLoader" style="position:fixed;inset:0;z-index:100;background:#06070a" role="status" aria-live="polite" aria-label="Loading MOTO">
+    <canvas id="bootCanvas" aria-hidden="true"></canvas>
 
-    <div class="bootCard">
-      <div class="bootGaugeWrap" aria-hidden="true">
-        <svg class="bootGauge" viewBox="0 0 120 120">
-          <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="6" stroke-dasharray="245 327" stroke-dashoffset="-41" stroke-linecap="round" transform="rotate(135 60 60)"/>
-          <circle id="bootArc" cx="60" cy="60" r="52" fill="none" stroke="url(#bootGrad)" stroke-width="6" stroke-dasharray="0 327" stroke-linecap="round" transform="rotate(135 60 60)"/>
-          <defs>
-            <linearGradient id="bootGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#f4a34c"/>
-              <stop offset="70%" stop-color="#ff6b35"/>
-              <stop offset="100%" stop-color="#ff3b30"/>
-            </linearGradient>
-          </defs>
-        </svg>
-        <strong id="bootPct">0%</strong>
-      </div>
-      <div class="bootTitleCol">
-        <div class="bootEyebrow"><span class="bootDot"></span>LIVE TRACK SESSION</div>
-        <div class="bootWord">MOTO</div>
-        <div class="bootSub">SUNSET PASS</div>
-        <div class="zebraTrack" aria-hidden="true">
+    <!-- Minimal motorsport grid corner instrumentation -->
+    <div class="bootCorner tl" aria-hidden="true"><span>SYS // 60HZ</span><i></i><span>46.0824° N · 11.1211° E</span></div>
+    <div class="bootCorner tr" aria-hidden="true"><span class="bootCheck"></span><span>GRID 01 · PASS 12.0 KM</span></div>
+    <div class="bootCorner bl" aria-hidden="true"><span>TELEMETRY LINK</span><span class="bootLive">● ACTIVE</span></div>
+    <div class="bootCorner br" aria-hidden="true"><span>WEBGL 2 · DRACO</span></div>
+
+    <div class="bootCenter" id="bootCenter">
+      <div class="bootRedRule" aria-hidden="true"></div>
+      <h1 class="bootLogo" aria-label="MOTO">MOTO</h1>
+      <p class="bootTagline">RACE. PUSH. REPEAT.</p>
+
+      <div class="bootMeter" aria-hidden="true">
+        <div class="bootLine"></div>
+        <div class="bootSegs" id="bootSegs"></div>
+        <div class="bootTrack">
           <div class="bootBarFill" id="bootBarFill"></div>
-          <div class="zebraSweep"></div>
+          <div class="bootRunner" id="bootRunner"></div>
         </div>
-        <div class="bootMeta">
-          <span class="bootStatus" id="bootStatus">INITIALIZING ENGINE…</span>
-          <span class="bootFlagTag" aria-hidden="true"></span>
-        </div>
+      </div>
+
+      <div class="bootFooter">
+        <span class="bootStatus" id="bootStatus">INITIALIZING RACE ENGINE</span>
+        <strong class="bootPct" id="bootPct">00%</strong>
       </div>
     </div>
   </div>
