@@ -19,3 +19,46 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------
+THIRD-PARTY CREDITS & ASSET NOTICES
+-------------------------------------------------------------------------------
+
+The MIT License above applies to the original source code, physics, shaders,
+HUD, procedural audio synthesizer, and build/optimization scripts in this
+repository. Third-party assets and open-source libraries retain their own
+licenses and creator rights:
+
+1. Open-Source Libraries
+   - Three.js (MIT License) — https://threejs.org/
+   - Vite (MIT License) — https://vitejs.dev/
+   - Google Draco 3D Geometry Decoder (Apache License 2.0) —
+     public/draco/draco_decoder.wasm, public/draco/draco_wasm_wrapper.js
+     https://github.com/google/draco
+
+2. 3D Vehicle & Environment Models (optimized & Draco-compressed in Blender)
+   - Ducati Panigale V4 ("Viper R4", public/models/viper-v4.glb)
+     Credit: ROY · Source: DownloadFree3D (https://downloadfree3d.com/)
+   - Corvette 427 Carmageddon Tuning ("Corvette 427", public/models/corvette-427.glb)
+     Credit: Vyacheslav · Source: DownloadFree3D (https://downloadfree3d.com/)
+   - Dieselpunk Motorbike ("Dieselpunk", public/models/dieselpunk.glb)
+     Credit: TheAlex · Source: DownloadFree3D (https://downloadfree3d.com/)
+   - Mustang Shelby GT500 Eleanor 1967 ("Mustang GT6", public/models/mustang-gt6.glb)
+     Source: DownloadFree3D (https://downloadfree3d.com/)
+   - Velocity 90 Sci-Fi Hover Bike ("Velocity 90", public/models/velocity-90.glb)
+     Source: DownloadFree3D (https://downloadfree3d.com/)
+   - Conifer Tree ("Conifers3.obj", public/models/conifer.glb)
+     Source: DownloadFree3D (https://downloadfree3d.com/)
+   - Hillside House ("Devosaur_house_1.blend", public/models/house.glb)
+     Credit: Devosaur · Source: DownloadFree3D (https://downloadfree3d.com/)
+
+   Note: DownloadFree3D assets listed above are not relicensed under MIT; each
+   remains owned by its respective creator. Check the original listing terms
+   before commercial redistribution, and credit the creators when sharing builds.
+
+3. Bundled Audio
+   - public/music.mp3 & public/faaah.mp3 are NOT covered by the MIT License.
+     Contributors and downstream distributors should verify rights or replace
+     them with original / CC-licensed audio before commercial redistribution.
+   - All procedural engine voices, horn, SFX, FM hooks, and built-in Web Audio
+     synth tracks in src/audio/synth.js are original code covered by MIT.

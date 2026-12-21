@@ -9,6 +9,22 @@
   <link rel="stylesheet" href="./src/styles.css" />
 </head>
 <body>
+  <!-- Forza Horizon-style initial Checkered / Zebra Finish-Flag Boot Loader -->
+  <div id="bootLoader" role="status" aria-live="polite" aria-label="Loading Moto Sunset Pass">
+    <div class="flagRibbon top" aria-hidden="true"></div>
+    <div class="bootCenter">
+      <div class="bootFlagIcon" aria-hidden="true"></div>
+      <div class="bootWord">MOTO</div>
+      <div class="bootSub">SUNSET PASS</div>
+      <div class="zebraTrack" aria-hidden="true">
+        <div class="zebraRun"></div>
+        <div class="zebraSweep"></div>
+      </div>
+      <div class="bootStatus" id="bootStatus">GRIDDING UP…</div>
+    </div>
+    <div class="flagRibbon bottom" aria-hidden="true"></div>
+  </div>
+
   <canvas id="world" aria-label="Moto Sunset Pass 3D superbike game"></canvas>
 
   <!-- In-game HUD (pure HTML/CSS/SVG over WebGL canvas) -->
@@ -231,6 +247,18 @@
 
   <!-- Title / Garage / Pause / Finish overlay -->
   <div id="overlay"></div>
+
+  <!-- Shared Checkered / Zebra Finish-Flag Vehicle Loader (outside #overlay so re-renders never cut it off!) -->
+  <div id="modelLoading" class="modelLoadingChip" hidden role="status" aria-live="polite">
+    <i class="zebraMiniFlag" aria-hidden="true"></i>
+    <div class="zebraChipBody">
+      <span id="modelLoadingText">LOADING VEHICLE…</span>
+      <div class="zebraChipTrack" aria-hidden="true">
+        <div class="zebraRun"></div>
+        <div class="zebraSweep"></div>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="./src/main.js"></script>
 </body>

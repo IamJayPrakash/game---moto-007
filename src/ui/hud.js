@@ -523,7 +523,6 @@ export class HUD {
         <div class="pillRow topModes">${modeHtml}</div>
       </div>
       <div class="menuGrid showroomBar">
-        <div id="modelLoading" class="modelLoadingChip" hidden><i class="spinDot"></i>Loading 3D model…</div>
         <div class="vehicleSpotlight">
           <button class="navArrow" data-bike="${prevId}" aria-label="Previous vehicle" title="Previous · ←">‹</button>
           <div class="spotBody">

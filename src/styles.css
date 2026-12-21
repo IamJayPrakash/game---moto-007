@@ -890,36 +890,202 @@ html, body {
   box-shadow: 0 0 18px rgba(56, 208, 255, 0.75);
 }
 
+/* ==================== CHECKERED / ZEBRA FINISH-FLAG LOADERS ==================== */
+#bootLoader {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 44%, rgba(217, 77, 38, 0.22), transparent 52%),
+    radial-gradient(circle at 50% 100%, rgba(244, 163, 76, 0.16), transparent 46%),
+    linear-gradient(180deg, #0b101b 0%, #121828 55%, #171422 100%);
+  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.45s ease;
+}
+#bootLoader.done {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.flagRibbon {
+  position: absolute;
+  left: -8%;
+  width: 116%;
+  height: 28px;
+  background-image: conic-gradient(
+    #f4f4ed 90deg,
+    #11151d 90deg 180deg,
+    #f4f4ed 180deg 270deg,
+    #11151d 270deg
+  );
+  background-size: 28px 28px;
+  transform: skewX(-24deg);
+  opacity: 0.92;
+  box-shadow: 0 0 28px rgba(0, 0, 0, 0.55);
+  animation: flagScroll 1.25s linear infinite;
+}
+.flagRibbon.top {
+  top: 0;
+  border-bottom: 3px solid var(--gold);
+}
+.flagRibbon.bottom {
+  bottom: 0;
+  border-top: 3px solid var(--accent);
+  animation-direction: reverse;
+}
+@keyframes flagScroll {
+  from { background-position: 0 0; }
+  to { background-position: 56px 0; }
+}
+
+.bootCenter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 24px;
+}
+.bootFlagIcon {
+  width: 44px;
+  height: 30px;
+  margin-bottom: 14px;
+  border-radius: 4px;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  background-image: conic-gradient(
+    #ffffff 90deg,
+    #10141c 90deg 180deg,
+    #ffffff 180deg 270deg,
+    #10141c 270deg
+  );
+  background-size: 14px 14px;
+  transform: skewX(-16deg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  animation: flagScroll 0.85s linear infinite;
+}
+.bootWord {
+  font-size: clamp(46px, 8.5vw, 82px);
+  font-weight: 800;
+  font-style: italic;
+  line-height: 0.9;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  text-shadow: 0 10px 34px rgba(0, 0, 0, 0.58);
+}
+.bootSub {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  color: var(--gold);
+  text-transform: uppercase;
+}
+.zebraTrack {
+  position: relative;
+  width: min(320px, 76vw);
+  height: 11px;
+  margin-top: 26px;
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #10141c;
+  transform: skewX(-22deg);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+}
+.zebraRun {
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(244, 244, 237, 0.92) 0 16px,
+    rgba(16, 20, 28, 0.96) 16px 32px
+  );
+  animation: zebraMove 0.65s linear infinite;
+}
+.zebraSweep {
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(244, 163, 76, 0.92), rgba(217, 77, 38, 0.92), transparent);
+  animation: zebraSweepAnim 1.15s ease-in-out infinite;
+}
+@keyframes zebraMove {
+  from { background-position: 0 0; }
+  to { background-position: 32px 0; }
+}
+@keyframes zebraSweepAnim {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(260%); }
+}
+.bootStatus {
+  margin-top: 12px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
 /* ==================== OVERLAYS (Title, Garage, Pause, Finish) ==================== */
 .modelLoadingChip {
   position: fixed;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) skewX(-10deg);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 18px;
-  border-radius: 999px;
-  background: rgba(14, 20, 32, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  gap: 11px;
+  padding: 9px 16px 9px 12px;
+  border-radius: 8px;
+  background: rgba(11, 16, 26, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-left: 3px solid var(--gold);
   backdrop-filter: blur(12px);
-  color: rgba(240, 244, 250, 0.92);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(244, 244, 237, 0.95);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
   pointer-events: none;
   z-index: 25;
 }
-.spinDot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 2px solid rgba(244, 163, 76, 0.25);
-  border-top-color: #f4a34c;
-  animation: spin360 0.75s linear infinite;
+.zebraChipBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
-@keyframes spin360 { to { transform: rotate(360deg); } }
+.zebraChipTrack {
+  position: relative;
+  width: 128px;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #10141c;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.zebraMiniFlag {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background-image: conic-gradient(
+    #f4f4ed 90deg,
+    #11151d 90deg 180deg,
+    #f4f4ed 180deg 270deg,
+    #11151d 270deg
+  );
+  background-size: 11px 11px;
+  animation: flagScroll 0.7s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flagRibbon, .bootFlagIcon, .zebraRun, .zebraSweep, .zebraMiniFlag { animation: none; }
+}
 #lookBackBtn.held {
   background: rgba(244, 163, 76, 0.28);
   border-color: rgba(244, 163, 76, 0.75);

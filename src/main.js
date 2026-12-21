@@ -19,13 +19,51 @@ import { HUD } from './ui/hud.js';
 
 const CAM_NAMES = ['Chase', 'Onboard', 'Wide'];
 
-// Global hook for sleek Garage "Loading 3D model…" pill (eliminates ugly box flashes!)
+// Global hook for Forza Horizon-style checkered / zebra finish-flag loaders!
 let _modelLoadCount = 0;
+let _switchFlashTimer = null;
+let _bootDismissed = false;
+
+function dismissBootLoader() {
+  if (_bootDismissed) return;
+  _bootDismissed = true;
+  const bl = document.getElementById('bootLoader');
+  if (!bl) return;
+  const st = document.getElementById('bootStatus');
+  if (st) st.textContent = 'READY TO RIDE';
+  bl.classList.add('done');
+  setTimeout(() => bl.remove(), 520);
+}
+
+function flashVehicleLoader(label = 'LOADING VEHICLE…', ms = 360) {
+  const el = document.getElementById('modelLoading');
+  const txt = document.getElementById('modelLoadingText');
+  if (txt) txt.textContent = label;
+  if (el) el.hidden = false;
+  clearTimeout(_switchFlashTimer);
+  _switchFlashTimer = setTimeout(() => {
+    _switchFlashTimer = null;
+    if (_modelLoadCount === 0 && el) el.hidden = true;
+  }, ms);
+}
+
 window.__setModelLoading = (loading) => {
   _modelLoadCount = Math.max(0, _modelLoadCount + (loading ? 1 : -1));
   const el = document.getElementById('modelLoading');
-  if (el) el.hidden = _modelLoadCount === 0;
+  const txt = document.getElementById('modelLoadingText');
+  if (_modelLoadCount > 0) {
+    if (txt) txt.textContent = 'LOADING 3D MODEL…';
+    if (el) el.hidden = false;
+  } else if (!_switchFlashTimer && el) {
+    el.hidden = true;
+  }
+  // Dismiss the full-screen boot loader as soon as the initial bike finishes loading!
+  if (!loading && _modelLoadCount === 0 && !_bootDismissed) {
+    setTimeout(dismissBootLoader, 240);
+  }
 };
+// Guaranteed safety fallback so boot loader can never stick even on slow/offline networks
+setTimeout(dismissBootLoader, 2600);
 
 const settings = loadSettings();
 const canvas = document.getElementById('world');
@@ -136,6 +174,7 @@ function rebuildPlayerBike(bikeId) {
   audio.setBikeSpec(playerSpec);
   bestRecord = loadBestRecord(bikeId);
 
+  flashVehicleLoader(`SWITCHING TO ${playerSpec.name.toUpperCase()}…`, 380);
   world.scene.remove(playerRig.root);
   playerRig = createBikeRig(playerSpec, { lite: false });
   world.scene.add(playerRig.root);
@@ -697,6 +736,10 @@ const FIXED_DT = 1 / 120;
 setRivalsVisible(false);
 syncEntitiesToScene();
 hud.showTitle(settings);
+if (_modelLoadCount === 0) {
+  // Initial bike is procedural (no async .glb) — dismiss after a brief stylish wipe
+  setTimeout(dismissBootLoader, 550);
+}
 
 function loop(now) {
   requestAnimationFrame(loop);
