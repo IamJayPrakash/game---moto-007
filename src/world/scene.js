@@ -306,8 +306,11 @@ export class WorldScene {
       uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() },
       uHeightTex: { value: this.heightTex },
       uHasHeightTex: { value: 0.0 },
-      uWaterY: { value: this.route.seaY - 12.0 }
+      uWaterY: { value: this.route.seaY - 12.0 },
+      uMountainOrigin: { value: this.mountainOrigin },
+      uRoadPts: { value: Array.from({ length: 32 }, () => new THREE.Vector3(0, -9999, 0)) }
     };
+    this._lastRoadClearS = -9999;
 
     // Deterministic 2D value noise + ridged multifractal heightfield (true concave valleys & sharp spurs!)
     const hash2 = (x, y) => {
@@ -336,11 +339,11 @@ export class WorldScene {
       return sum;
     };
 
-    // Polar 3D mountain ring: gentle foothills starting 170m out rising to dramatic 320m peaks at 800-1150m!
+    // Polar 3D mountain ring: gentle foothills starting well outside road corridor (360m+) rising to dramatic peaks!
     const segA = 160;
     const segR = 26;
-    const rMin = 175;
-    const rMax = 1120;
+    const rMin = 360;
+    const rMax = 1160;
     const pos = [];
     const uvs = [];
     const idx = [];
@@ -363,10 +366,10 @@ export class WorldScene {
         const gully = Math.pow(1.0 - Math.abs(noise2(x * 0.0095 + rid * 1.4, z * 0.0095 - rid * 1.2) * 2.0 - 1.0), 2.0);
         const erosionCarve = (1.0 - gully) * 28.0 * envelope * Math.min(1.0, rid * 1.15);
         const hill = noise2(x * 0.0046 - 2.1, z * 0.0046 + 6.4);
-        const baseY = -36 + envelope * (62 + rid * 245 + hill * 74) - erosionCarve;
+        const baseY = -56 + envelope * (62 + rid * 245 + hill * 74) - erosionCarve;
         // Subtle spur variation so silhouettes have distinct Mt. Chiliad-style peaks & passes
         const peaks = Math.max(0, rid - 0.42) * envelope * 145;
-        const y = ir === 0 ? -48 : baseY + peaks;
+        const y = ir === 0 ? -64 : baseY + peaks;
 
         pos.push(x, y, z);
         uvs.push(x * 0.006, z * 0.006);
@@ -401,15 +404,35 @@ export class WorldScene {
         uSunDir: this.ridgeUniforms.uSunDir,
         uHeightTex: this.ridgeUniforms.uHeightTex,
         uHasHeightTex: this.ridgeUniforms.uHasHeightTex,
-        uWaterY: this.ridgeUniforms.uWaterY
+        uWaterY: this.ridgeUniforms.uWaterY,
+        uMountainOrigin: this.ridgeUniforms.uMountainOrigin,
+        uRoadPts: this.ridgeUniforms.uRoadPts
       },
       vertexShader: /* glsl */ `
+        uniform vec3 uMountainOrigin;
+        uniform vec3 uRoadPts[32];
         varying vec3 vNormalW;
         varying vec3 vWorld;
         void main() {
-          vWorld = position;
-          vNormalW = normalize(normal);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec3 p = position;
+          vec3 wp = (modelMatrix * vec4(p, 1.0)).xyz;
+          // Carve a guaranteed rock-free 144m-wide highway canyon along the entire visible road!
+          float minD = 9999.0;
+          float nearY = wp.y;
+          for (int i = 0; i < 32; i++) {
+            vec3 rp = uRoadPts[i];
+            if (rp.y < -9000.0) continue;
+            float d = length(wp.xz - rp.xz);
+            if (d < minD) { minD = d; nearY = rp.y; }
+          }
+          float clearT = smoothstep(72.0, 195.0, minD);
+          float maxLocalY = (nearY - 26.0) - uMountainOrigin.y;
+          if (clearT < 1.0 && p.y > maxLocalY) {
+            p.y = mix(maxLocalY, p.y, clearT);
+          }
+          vWorld = p;
+          vNormalW = normalize(mix(vec3(0.0, 1.0, 0.0), normal, clamp(clearT + 0.15, 0.0, 1.0)));
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -592,7 +615,7 @@ export class WorldScene {
                 h11 * tx * tz) / 65535;
 
             const vi = gz * (gridN + 1) + gx;
-            const y = -46 + hNorm * 355;
+            const y = -60 + hNorm * 365;
             hPos[vi * 3] = x;
             hPos[vi * 3 + 1] = y;
             hPos[vi * 3 + 2] = z;
@@ -1293,32 +1316,41 @@ export class WorldScene {
         lampPoolMatrices.push(dummy.matrix.clone());
       }
 
-      // Italian hillside villas grounded with exact _terrainMetrics() height!
-      if ((stageIdx === 2 || stageIdx === 5) && i % 10 === 0) {
-        const side = seeded(i * 4.7) > 0.4 ? 1 : -1;
-        const rawDist = hw + 14 + seeded(i * 7.3) * 14;
+      // Italian hillside villas — RIGHT side ONLY (zero houses perched on left mountain walls!)
+      if ((stageIdx === 2 || stageIdx === 5) && i % 8 === 0) {
+        const side = 1;
+        const rawDist = hw + 12.5 + seeded(i * 7.3) * 10.5;
         const { effOff, wy: gY, safeMax } = this._terrainMetrics(i, rawDist * side);
-        if (Math.abs(rawDist) < safeMax - 5.5 && Math.abs(effOff) > hw + 10) {
-          // Sample lowest ground height under all 4 footprint corners so house NEVER floats!
-          const wScale = 1.0 + seeded(i * 9.3) * 0.55;
-          const hScale = 0.85 + seeded(i * 2.9) * 0.65;
-          const iPrev = Math.max(0, i - 2);
-          const iNext = Math.min(this.route.count - 1, i + 2);
-          const edgeOff = effOff + Math.sign(effOff) * 4.5 * wScale;
-          const minCornerY = Math.min(
+        if (rawDist < safeMax - 8.5 && effOff > hw + 10.5) {
+          // Sample full 9-point footprint covering house + yard/fence so NOTHING ever hangs in air!
+          const wScale = 0.95 + seeded(i * 9.3) * 0.42;
+          const hScale = 0.85 + seeded(i * 2.9) * 0.55;
+          const iPrev = Math.max(0, i - 3);
+          const iNext = Math.min(this.route.count - 1, i + 3);
+          const halfSpan = 8.2 * wScale;
+          const innerOff = Math.max(hw + 4.5, effOff - halfSpan);
+          const outerOff = effOff + halfSpan;
+          const samples = [
             gY,
-            this._terrainMetrics(i, edgeOff).wy,
-            this._terrainMetrics(iPrev, edgeOff).wy,
-            this._terrainMetrics(iNext, edgeOff).wy
-          );
-          // Skip extreme cliff drop-offs (> 5.0m across footprint) so every house sits naturally on a hill!
-          if (gY - minCornerY > 5.0) continue;
+            this._terrainMetrics(i, innerOff).wy,
+            this._terrainMetrics(i, outerOff).wy,
+            this._terrainMetrics(iPrev, effOff).wy,
+            this._terrainMetrics(iNext, effOff).wy,
+            this._terrainMetrics(iPrev, innerOff).wy,
+            this._terrainMetrics(iPrev, outerOff).wy,
+            this._terrainMetrics(iNext, innerOff).wy,
+            this._terrainMetrics(iNext, outerOff).wy
+          ];
+          const minCornerY = Math.min(...samples);
+          const maxCornerY = Math.max(...samples);
+          // Skip sheer cliff drop-offs (> 4.8m across footprint) so every house rests naturally on the right-side meadow!
+          if (maxCornerY - minCornerY > 4.8) continue;
 
           const wx = px + rx * effOff;
           const wz = pz + rz * effOff;
-          const hYaw = heading + (seeded(i * 1.9) - 0.5) * 0.36;
-          // Seat strictly at lowest footprint corner so no wall or fence hangs in air
-          const floorY = minCornerY - 0.35;
+          const hYaw = heading + (seeded(i * 1.9) - 0.5) * 0.30;
+          // Embed solidly below the lowest sampled ground corner so walls & fences sit 100% grounded!
+          const floorY = minCornerY - 0.55;
           const hy = floorY + 3.2 * hScale;
           dummy.position.set(wx, hy, wz);
           dummy.rotation.set(0, hYaw, 0);
@@ -1331,32 +1363,32 @@ export class WorldScene {
           dummy.updateMatrix();
           houseRoofMatrices.push(dummy.matrix.clone());
 
-          // Exact grounded transform for Blender house.glb InstancedMesh upgrade!
-          dummy.position.set(wx, floorY, wz);
-          dummy.scale.set(wScale * 0.90, hScale * 0.94, wScale * 0.90);
+          // Exact grounded transform for centered Blender house.glb InstancedMesh upgrade!
+          dummy.position.set(wx, floorY - 0.15, wz);
+          dummy.scale.set(wScale * 0.88, hScale * 0.92, wScale * 0.88);
           dummy.updateMatrix();
           houseModelMatrices.push(dummy.matrix.clone());
 
-          // Natural broad rounded grassy/rocky hillside knoll under EVERY house (ZERO sharp box edges!)
-          dummy.position.set(wx, floorY - 5.2, wz);
+          // Wide, deep flat-topped grassy terrace plunging 22m into slope (zero overhang under ANY wall or fence!)
+          dummy.position.set(wx, floorY - 10.95, wz);
           dummy.rotation.set(0, hYaw, 0);
-          dummy.scale.set(wScale * 1.78, 1.0, wScale * 1.78);
+          dummy.scale.set(wScale * 1.15, 1.0, wScale * 1.15);
           dummy.updateMatrix();
           housePlinthMatrices.push(dummy.matrix.clone());
 
-          // Surround every hillside house with a lush grove of real 3D conifer pines!
+          // Surround every right-side villa with a lush grove of real 3D conifer pines!
           for (let tp = 0; tp < 5; tp++) {
             const ang = (tp / 5) * Math.PI * 2 + seeded(i * 3.7 + tp * 1.9) * 0.7;
-            const tr = 6.2 * wScale + seeded(i * 5.3 + tp * 2.7) * 5.5;
+            const tr = 8.5 * wScale + seeded(i * 5.3 + tp * 2.7) * 5.5;
             const txOff = effOff + Math.cos(ang) * tr;
-            if (Math.abs(txOff) < hw + 5.8) continue; // keep road & guardrail 100% clear!
+            if (txOff < hw + 6.2) continue; // strictly RIGHT side, road & guardrail 100% clear!
             const tInfo = this._terrainMetrics(i, txOff);
-            if (Math.abs(txOff) > tInfo.safeMax - 1.5) continue;
+            if (txOff > tInfo.safeMax - 1.5) continue;
             const tzOff = Math.sin(ang) * tr;
             const twx = px + rx * txOff - rz * tzOff;
             const twz = pz + rz * txOff + rx * tzOff;
             const tsc = 0.9 + seeded(i * 7.1 + tp * 4.3) * 0.85;
-            dummy.position.set(twx, Math.min(tInfo.wy, floorY + 0.4) - 1.6, twz);
+            dummy.position.set(twx, Math.min(tInfo.wy, floorY + 0.2) - 1.8, twz);
             dummy.rotation.set(0, seeded(i + tp * 11) * Math.PI * 2, 0);
             dummy.scale.set(tsc, tsc * (0.95 + seeded(tp * 2.3) * 0.25), tsc);
             dummy.updateMatrix();
@@ -1537,15 +1569,15 @@ export class WorldScene {
       if (roofMesh.instanceColor) roofMesh.instanceColor.needsUpdate = true;
     }
 
-    // Natural broad rounded grassy/earthy hillside mounds blending seamlessly under EVERY house!
+    // Wide, deep flat-topped grassy hillside terraces blending seamlessly into the right slope!
     if (housePlinthMatrices.length) {
-      const moundGeo = new THREE.CylinderGeometry(5.6, 11.8, 10.8, 14, 2);
+      const moundGeo = new THREE.CylinderGeometry(10.5, 19.5, 22.0, 16, 2);
       const mp = moundGeo.attributes.position;
       for (let k = 0; k < mp.count; k++) {
         const vx = mp.getX(k), vy = mp.getY(k), vz = mp.getZ(k);
-        // Subtle organic earth contour around outer rim while keeping top flat terrace for the house!
-        if (vy < 4.5) {
-          const jitter = 0.88 + seeded(vx * 0.9 + vz * 1.1 + vy * 0.4) * 0.24;
+        // Subtle organic earth contour strictly on lower skirt, keeping top terrace 100% flat!
+        if (vy < 9.5) {
+          const jitter = 0.90 + seeded(vx * 0.9 + vz * 1.1 + vy * 0.4) * 0.20;
           mp.setX(k, vx * jitter);
           mp.setZ(k, vz * jitter);
         }
@@ -1639,7 +1671,17 @@ export class WorldScene {
               parts.push({ geo, mat });
             });
             if (parts.length) {
-              for (const { geo, mat } of parts) makeInst(geo, mat, houseModelMatrices);
+              // Center X/Z and snap exact bottom (min.y) to y=0 so every house + fence rests dead-center on its terrace!
+              const box = new THREE.Box3();
+              for (const { geo } of parts) {
+                geo.computeBoundingBox();
+                if (geo.boundingBox) box.union(geo.boundingBox);
+              }
+              const center = box.getCenter(new THREE.Vector3());
+              for (const { geo, mat } of parts) {
+                geo.translate(-center.x, -box.min.y, -center.z);
+                makeInst(geo, mat, houseModelMatrices);
+              }
               if (houseFallbackWall) houseFallbackWall.visible = false;
               if (houseFallbackRoof) houseFallbackRoof.visible = false;
             }
@@ -2378,8 +2420,18 @@ export class WorldScene {
     }
     if (this.passCloudUniforms) this.passCloudUniforms.uTime.value = time;
     this.sky.position.copy(camera.position);
-    this.mountainOrigin.set(camera.position.x, playerPos.y - 12, camera.position.z);
+    this.mountainOrigin.set(camera.position.x, playerPos.y - 14, camera.position.z);
     this.mountainGroup.position.copy(this.mountainOrigin);
+    // Keep mountain canyon-clearance spline synced around player so NO peak ever crosses the road!
+    if (this.ridgeUniforms?.uRoadPts && Math.abs(playerS - this._lastRoadClearS) > 16) {
+      this._lastRoadClearS = playerS;
+      const pts = this.ridgeUniforms.uRoadPts.value;
+      for (let i = 0; i < 32; i++) {
+        const sSample = Math.max(0, Math.min(this.route.length, playerS - 120 + i * 30));
+        const rp = this.route.sample(sSample);
+        pts[i].set(rp.x, rp.y, rp.z);
+      }
+    }
     if (this.valleyFloor) {
       this.valleyFloor.position.set(camera.position.x, playerPos.y - 38, camera.position.z);
     }
