@@ -62,28 +62,28 @@ export function createRoadTextures() {
   bctx.fillStyle = '#7e7e7e';
   bctx.fillRect(0, 0, 256, 256);
 
-  // Aggregate speckles on both diffuse & bump
-  for (let i = 0; i < 8500; i++) {
+  // Ultra-fine silky MotoGP track tarmac micro-grain (no chunky cobblestone dots!)
+  for (let i = 0; i < 6000; i++) {
     const x = hash(i * 1.13) * w;
     const y = hash(i * 2.37) * h;
-    const v = 34 + Math.floor(hash(i * 3.71) * 44);
+    const v = 42 + Math.floor(hash(i * 3.71) * 14);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(x, y, 2, 2);
-    if (i < 4200) {
-      const bv = 85 + Math.floor(hash(i * 5.3) * 90);
+    ctx.fillRect(x, y, 1, 1);
+    if (i < 2200) {
+      const bv = 122 + Math.floor(hash(i * 5.3) * 14);
       bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
-      bctx.fillRect(x * 0.5, y * 0.5, 2, 2);
+      bctx.fillRect(x * 0.5, y * 0.5, 1, 1);
     }
   }
 
-  // Painted solid outer white edge lines (slightly weathered)
+  // Painted solid outer white edge lines (crisp MotoGP track borders)
   ctx.fillStyle = 'rgba(235, 236, 228, 0.90)';
   ctx.fillRect(24, 0, 8, h);
   ctx.fillRect(w - 32, 0, 8, h);
 
   // Crisp MotoGP red/white apex curbing accents
   for (let y = 0; y < h; y += 64) {
-    ctx.fillStyle = (y / 64) % 2 === 0 ? 'rgba(208, 56, 40, 0.62)' : 'rgba(238, 238, 230, 0.55)';
+    ctx.fillStyle = (y / 64) % 2 === 0 ? 'rgba(208, 56, 40, 0.72)' : 'rgba(238, 238, 230, 0.78)';
     ctx.fillRect(0, y, 16, 64);
     ctx.fillRect(w - 16, y, 16, 64);
   }
@@ -93,41 +93,30 @@ export function createRoadTextures() {
   ctx.fillRect(w / 2 - 4, 28, 8, 186);
   ctx.fillRect(w / 2 - 4, 284, 8, 186);
 
-  // Balanced roughness map (soft silk sheen on worn tracks — reflects PMREM sunset without blowing out!)
+  // Silky uniform racing-tarmac roughness map (subtle worn rubber tracks, zero blotchy craters!)
   const roughCanvas = document.createElement('canvas');
   roughCanvas.width = 256;
   roughCanvas.height = 256;
   const rctx = roughCanvas.getContext('2d');
-  rctx.fillStyle = '#c4c4c4';
+  rctx.fillStyle = '#c8c8c8';
   rctx.fillRect(0, 0, 256, 256);
 
   const drawGloss = (cx) => {
-    const g = rctx.createLinearGradient(cx - 38, 0, cx + 38, 0);
-    g.addColorStop(0, 'rgba(130,130,130,0)');
-    g.addColorStop(0.5, 'rgba(72,72,72,0.72)');
-    g.addColorStop(1, 'rgba(130,130,130,0)');
+    const g = rctx.createLinearGradient(cx - 42, 0, cx + 42, 0);
+    g.addColorStop(0, 'rgba(140,140,140,0)');
+    g.addColorStop(0.5, 'rgba(92,92,92,0.58)');
+    g.addColorStop(1, 'rgba(140,140,140,0)');
     rctx.fillStyle = g;
-    rctx.fillRect(cx - 38, 0, 76, 256);
+    rctx.fillRect(cx - 42, 0, 84, 256);
   };
   drawGloss(256 * 0.28);
   drawGloss(256 * 0.72);
-  // Subtle damp twilight puddle variation
-  for (let i = 0; i < 18; i++) {
-    const gx = hash(i * 4.3) * 256;
-    const gy = hash(i * 8.1) * 256;
-    const gr = 18 + hash(i * 2.9) * 32;
-    const pg = rctx.createRadialGradient(gx, gy, 2, gx, gy, gr);
-    pg.addColorStop(0, 'rgba(58,58,58,0.55)');
-    pg.addColorStop(1, 'rgba(180,180,180,0)');
-    rctx.fillStyle = pg;
-    rctx.fillRect(gx - gr, gy - gr, gr * 2, gr * 2);
-  }
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 800; i++) {
     const x = hash(i * 5.1) * 256;
     const y = hash(i * 7.3) * 256;
-    const g = 135 + Math.floor(hash(i * 2.9) * 85);
+    const g = 175 + Math.floor(hash(i * 2.9) * 32);
     rctx.fillStyle = `rgb(${g},${g},${g})`;
-    rctx.fillRect(x, y, 2, 2);
+    rctx.fillRect(x, y, 1, 1);
   }
 
   const map = new THREE.CanvasTexture(diffCanvas);
@@ -144,7 +133,35 @@ export function createRoadTextures() {
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
 
-  return { map, roughnessMap, bumpMap };
+  // Derive a super-subtle tangent-space normal map (silky MotoGP asphalt, zero rocky bumps!)
+  const bData = bctx.getImageData(0, 0, 256, 256).data;
+  const normCanvas = document.createElement('canvas');
+  normCanvas.width = 256;
+  normCanvas.height = 256;
+  const nctx = normCanvas.getContext('2d');
+  const nImg = nctx.createImageData(256, 256);
+  const nd = nImg.data;
+  const sampleH = (x, y) => bData[(((y & 255) << 8) | (x & 255)) * 4] / 255;
+  const strength = 0.45;
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const dx = (sampleH(x + 1, y) - sampleH(x - 1, y)) * strength;
+      const dy = (sampleH(x, y + 1) - sampleH(x, y - 1)) * strength;
+      const len = Math.sqrt(dx * dx + dy * dy + 1);
+      const idx = (y * 256 + x) * 4;
+      nd[idx] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
+      nd[idx + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
+      nd[idx + 2] = Math.round(((1 / len) * 0.5 + 0.5) * 255);
+      nd[idx + 3] = 255;
+    }
+  }
+  nctx.putImageData(nImg, 0, 0);
+  const normalMap = new THREE.CanvasTexture(normCanvas);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.anisotropy = 4;
+
+  return { map, roughnessMap, bumpMap, normalMap };
 }
 
 // Soft radial shadow texture for bikes (cheap grounded contact shadow on all GPUs!)
@@ -524,5 +541,155 @@ export function createGuardrailTexture() {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Physically based painted panel texture set (panel seams, rivets, bare-metal edge wear & exhaust soot)
+ * with matching albedo, roughnessMap, metalnessMap, and bumpMap!
+ */
+export function createPanelPBRTextures() {
+  const S = 256;
+  const makeC = () => {
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    return [c, c.getContext('2d')];
+  };
+  const [cCol, ctx] = makeC();
+  const [cRgh, rtx] = makeC();
+  const [cMet, mtx] = makeC();
+  const [cBmp, btx] = makeC();
+
+  // Painted satin fuselage/fairing base
+  ctx.fillStyle = '#dde2e8'; ctx.fillRect(0, 0, S, S);
+  rtx.fillStyle = '#5c5c5c'; rtx.fillRect(0, 0, S, S);
+  mtx.fillStyle = '#484848'; mtx.fillRect(0, 0, S, S);
+  btx.fillStyle = '#808080'; btx.fillRect(0, 0, S, S);
+
+  // Subtle soot gradient toward trailing/exhaust edge (bottom of UV tile)
+  const soot = ctx.createLinearGradient(0, S * 0.58, 0, S);
+  soot.addColorStop(0, 'rgba(20,18,18,0)');
+  soot.addColorStop(1, 'rgba(22,20,22,0.52)');
+  ctx.fillStyle = soot; ctx.fillRect(0, S * 0.58, S, S * 0.42);
+  const sootR = rtx.createLinearGradient(0, S * 0.58, 0, S);
+  sootR.addColorStop(0, 'rgba(220,220,220,0)');
+  sootR.addColorStop(1, 'rgba(235,235,235,0.85)');
+  rtx.fillStyle = sootR; rtx.fillRect(0, S * 0.58, S, S * 0.42);
+
+  // Panel grid seams + bare-metal edge wear + raised rivet lines!
+  for (const pos of [64, 128, 192]) {
+    // Dark recessed panel seam
+    ctx.strokeStyle = 'rgba(24,28,34,0.80)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, pos); ctx.lineTo(S, pos); ctx.moveTo(pos, 0); ctx.lineTo(pos, S); ctx.stroke();
+    btx.strokeStyle = '#242424'; btx.lineWidth = 2;
+    btx.beginPath(); btx.moveTo(0, pos); btx.lineTo(S, pos); btx.moveTo(pos, 0); btx.lineTo(pos, S); btx.stroke();
+    // Chipped bare-metal bevel highlight along edges
+    ctx.strokeStyle = 'rgba(230,236,244,0.68)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, pos + 2); ctx.lineTo(S, pos + 2); ctx.moveTo(pos + 2, 0); ctx.lineTo(pos + 2, S); ctx.stroke();
+    mtx.strokeStyle = '#e8e8e8'; mtx.lineWidth = 3;
+    mtx.beginPath(); mtx.moveTo(0, pos + 1); mtx.lineTo(S, pos + 1); mtx.moveTo(pos + 1, 0); mtx.lineTo(pos + 1, S); mtx.stroke();
+    rtx.strokeStyle = '#323232'; rtx.lineWidth = 2.5;
+    rtx.beginPath(); rtx.moveTo(0, pos + 1); rtx.lineTo(S, pos + 1); rtx.moveTo(pos + 1, 0); rtx.lineTo(pos + 1, S); rtx.stroke();
+
+    // Flush rivet rows flanking every seam
+    for (let k = 8; k < S; k += 16) {
+      for (const off of [-6, 6]) {
+        for (const [rx, ry] of [[k, pos + off], [pos + off, k]]) {
+          ctx.fillStyle = 'rgba(30,34,40,0.55)'; ctx.beginPath(); ctx.arc(rx, ry, 1.3, 0, Math.PI * 2); ctx.fill();
+          btx.fillStyle = '#cfcfcf'; btx.beginPath(); btx.arc(rx, ry, 1.4, 0, Math.PI * 2); btx.fill();
+          mtx.fillStyle = '#f0f0f0'; mtx.beginPath(); mtx.arc(rx, ry, 1.6, 0, Math.PI * 2); mtx.fill();
+        }
+      }
+    }
+  }
+
+  const wrap = (canvas, isColor = false) => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  };
+  return {
+    map: wrap(cCol, true),
+    roughnessMap: wrap(cRgh),
+    metalnessMap: wrap(cMet),
+    bumpMap: wrap(cBmp)
+  };
+}
+
+/**
+ * Baked tileable 32x32x32 Perlin-Worley 3D cloud density texture (32 KiB GPU, ~4 ms once at boot!).
+ */
+export function createPerlinWorley3DTexture(size = 32) {
+  const data = new Uint8Array(size * size * size);
+  const h3 = (x, y, z) => {
+    const n = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453123;
+    return n - Math.floor(n);
+  };
+  // Tileable 3D value noise
+  const vn = (x, y, z, per) => {
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    const fx = x - ix, fy = y - iy, fz = z - iz;
+    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
+    const p = (v) => ((v % per) + per) % per;
+    const c = (dx, dy, dz) => h3(p(ix + dx), p(iy + dy), p(iz + dz));
+    const x00 = c(0, 0, 0) * (1 - ux) + c(1, 0, 0) * ux;
+    const x10 = c(0, 1, 0) * (1 - ux) + c(1, 1, 0) * ux;
+    const x01 = c(0, 0, 1) * (1 - ux) + c(1, 0, 1) * ux;
+    const x11 = c(0, 1, 1) * (1 - ux) + c(1, 1, 1) * ux;
+    const y0 = x00 * (1 - uy) + x10 * uy;
+    const y1 = x01 * (1 - uy) + x11 * uy;
+    return y0 * (1 - uz) + y1 * uz;
+  };
+  // Tileable 3D inverted Worley cellular noise (billowy cloud puffs!)
+  const worley = (u, v, w, freq) => {
+    const x = u * freq, y = v * freq, z = w * freq;
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    let minD = 1e9;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const cx = ((ix + dx) % freq + freq) % freq;
+          const cy = ((iy + dy) % freq + freq) % freq;
+          const cz = ((iz + dz) % freq + freq) % freq;
+          const px = ix + dx + h3(cx, cy, cz);
+          const py = iy + dy + h3(cx + 17, cy + 31, cz + 43);
+          const pz = iz + dz + h3(cx + 59, cy + 7, cz + 23);
+          const d = Math.hypot(px - x, py - y, pz - z);
+          if (d < minD) minD = d;
+        }
+      }
+    }
+    return Math.max(0, 1 - minD);
+  };
+
+  let idx = 0;
+  for (let z = 0; z < size; z++) {
+    const w = z / size;
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const perlin = vn(u * 4, v * 4, w * 4, 4) * 0.55 + vn(u * 8, v * 8, w * 8, 8) * 0.30 + vn(u * 16, v * 16, w * 16, 16) * 0.15;
+        const w1 = worley(u, v, w, 4);
+        const w2 = worley(u, v, w, 8);
+        const wFbm = w1 * 0.65 + w2 * 0.35;
+        const val = Math.max(0, Math.min(1, perlin * 0.52 + wFbm * 0.48));
+        data[idx++] = Math.round(val * 255);
+      }
+    }
+  }
+  const tex = new THREE.Data3DTexture(data, size, size, size);
+  tex.format = THREE.RedFormat;
+  tex.type = THREE.UnsignedByteType;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.wrapR = THREE.RepeatWrapping;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
   return tex;
 }

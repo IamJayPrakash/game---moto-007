@@ -617,7 +617,7 @@ export const SKY_PRESETS = {
     fogColor: '#56475c',
     fogDensity: 0.0017,
     sunColor: '#ffc288',
-    sunDir: [-0.62, 0.145, -0.77],
+    sunDir: [-0.60, 0.174, -0.78],
     sunIntensity: 2.15,
     hemiSky: '#7d90cc',
     hemiGround: '#604538',
@@ -670,7 +670,9 @@ export const QUALITY_PRESETS = {
     shadows: false,
     shadowSize: 512,
     antialias: false,
-    exposure: 1.10
+    exposure: 1.10,
+    bloomStrength: 0,
+    planarReflections: false
   },
   balanced: {
     label: 'Balanced (Auto)',
@@ -680,7 +682,9 @@ export const QUALITY_PRESETS = {
     shadows: false,
     shadowSize: 1024,
     antialias: true,
-    exposure: 1.12
+    exposure: 1.12,
+    bloomStrength: 0,
+    planarReflections: false
   },
   high: {
     label: 'High',
@@ -690,7 +694,9 @@ export const QUALITY_PRESETS = {
     shadows: true,
     shadowSize: 1024,
     antialias: true,
-    exposure: 1.14
+    exposure: 1.14,
+    bloomStrength: 0.28,
+    planarReflections: true
   },
   ultra: {
     label: 'Ultra',
@@ -700,7 +706,9 @@ export const QUALITY_PRESETS = {
     shadows: true,
     shadowSize: 2048,
     antialias: true,
-    exposure: 1.16
+    exposure: 1.16,
+    bloomStrength: 0.36,
+    planarReflections: true
   }
 };
 
@@ -715,6 +723,8 @@ export const DEFAULT_SETTINGS = {
   quality: 'balanced',
   fpsLimit: 0,
   adaptiveDpr: true,
+  weather: 'clear',
+  postFx: 'auto',
   units: 'kmh',
   transmission: 'auto',
   sky: 'dusk',

@@ -659,6 +659,15 @@ export class HUD {
           <option value="240" ${settings.fpsLimit === 240 ? 'selected' : ''}>240 FPS</option>
         </select></div>
         <div class="settingRow"><span>Time of Day</span><select data-s="sky">${skyOpts}</select></div>
+        <div class="settingRow"><span>Weather</span><select data-s="weather">
+          <option value="clear" ${settings.weather !== 'rain' ? 'selected' : ''}>Clear</option>
+          <option value="rain" ${settings.weather === 'rain' ? 'selected' : ''}>Rain (Wet Road)</option>
+        </select></div>
+        <div class="settingRow"><span>Bloom &amp; Color Grade</span><select data-s="postFx">
+          <option value="auto" ${settings.postFx !== 'on' && settings.postFx !== 'off' ? 'selected' : ''}>Auto (High / Ultra)</option>
+          <option value="on" ${settings.postFx === 'on' ? 'selected' : ''}>On</option>
+          <option value="off" ${settings.postFx === 'off' ? 'selected' : ''}>Off (Fastest)</option>
+        </select></div>
         <div class="settingRow"><span>Speed Units</span><select data-s="units">
           <option value="kmh" ${settings.units === 'kmh' ? 'selected' : ''}>KM/H</option>
           <option value="mph" ${settings.units === 'mph' ? 'selected' : ''}>MPH</option>

@@ -11,7 +11,8 @@ import {
   createVillaWallTexture,
   createPineFoliageTexture,
   createCypressFoliageTexture,
-  createGuardrailTexture
+  createGuardrailTexture,
+  createPerlinWorley3DTexture
 } from './textures.js';
 
 function seeded(n) {
@@ -35,6 +36,16 @@ export class WorldScene {
     this.lampSprites = [];
     this.lighthouseBeam = null;
 
+    // Baked 32x32x32 Perlin-Worley 3D noise texture for volumetric clouds (32 KiB GPU)
+    this.cloudTex3D = createPerlinWorley3DTexture(32);
+    // 1x1 fallback until heightmap.bin finishes loading into GPU DataTexture
+    this.heightTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+    this.heightTex.needsUpdate = true;
+    this.hasHeightTex = 0.0;
+    this.mountainOrigin = new THREE.Vector3(0, -12, 0);
+    this.vehiclePos = new THREE.Vector3(0, 0, 0);
+    this.perfTier = { cloudSteps: 16, airSteps: 12, waveCount: 64, reflectorEnabled: false };
+
     this._initLights();
     this._initSky();
     this._initMountains();
@@ -43,14 +54,20 @@ export class WorldScene {
     this._initArches();
     this._initBridges();
     this._initInstancedScenery();
+    this._initRoadDetails();
+    this._initAtmosphereAndWeather();
     this._initSkidPool();
     this._initParticlePool();
 
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envRT = null;
+    this.lakeReflector = null;
+    this._reflectorLoading = false;
+    this.weather = settings.weather || 'clear';
 
     this.applySky(settings.sky);
     this.applyQuality(settings.quality);
+    this.applyWeather(this.weather);
   }
 
   /** Bake our exact twilight sky dome into a lightweight IBL envMap (Strada / Forza Horizon secret!) */
@@ -116,25 +133,28 @@ export class WorldScene {
   }
 
   _initSky() {
-    const geo = new THREE.SphereGeometry(950, 24, 16);
+    const geo = new THREE.SphereGeometry(950, 28, 18);
     this.skyUniforms = {
       uTop: { value: new THREE.Color(SKY_PRESETS.dusk.top) },
       uMid: { value: new THREE.Color(SKY_PRESETS.dusk.mid) },
       uHorizon: { value: new THREE.Color(SKY_PRESETS.dusk.horizon) },
       uGround: { value: new THREE.Color(SKY_PRESETS.dusk.ground) },
       uSunColor: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
-      uSunDir: { value: new THREE.Vector3(-0.62, 0.145, -0.77).normalize() },
+      uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() },
       uStarStrength: { value: SKY_PRESETS.dusk.starStrength },
-      uTime: { value: 0 }
+      uTime: { value: 0 },
+      uCloud3D: { value: this.cloudTex3D },
+      uCloudSteps: { value: this.perfTier.cloudSteps }
     };
 
     const mat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
       uniforms: this.skyUniforms,
       vertexShader: /* glsl */ `
-        varying vec3 vDir;
+        out vec3 vDir;
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vDir = normalize(position);
@@ -142,6 +162,8 @@ export class WorldScene {
         }
       `,
       fragmentShader: /* glsl */ `
+        precision highp float;
+        precision highp sampler3D;
         uniform vec3 uTop;
         uniform vec3 uMid;
         uniform vec3 uHorizon;
@@ -150,7 +172,10 @@ export class WorldScene {
         uniform vec3 uSunDir;
         uniform float uStarStrength;
         uniform float uTime;
-        varying vec3 vDir;
+        uniform sampler3D uCloud3D;
+        uniform float uCloudSteps;
+        in vec3 vDir;
+        out vec4 fragColor;
 
         float hash21(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
@@ -158,41 +183,95 @@ export class WorldScene {
           return fract(p.x * p.y);
         }
 
+        // Sample tileable 3D Perlin-Worley broken peak-level cloud density
+        float sampleCloud(vec3 p, float heightFrac) {
+          vec3 q = p * vec3(0.00055, 0.0028, 0.00055) + vec3(uTime * 0.008, 0.0, uTime * 0.003);
+          float n = texture(uCloud3D, q).r;
+          float detail = texture(uCloud3D, q * 2.35 + vec3(0.31, 0.17, 0.53)).r;
+          // Rounded cumulus bottom & wispy billowy top envelope
+          float hShape = smoothstep(0.0, 0.18, heightFrac) * (1.0 - smoothstep(0.55, 1.0, heightFrac));
+          float density = (n * 0.72 + detail * 0.28) * hShape;
+          return smoothstep(0.28, 0.68, density);
+        }
+
+        // Physical Rayleigh + Henyey-Greenstein Mie scattering sky (~10° sun elevation)
+        vec3 evalSky(vec3 d, vec3 sDir) {
+          float h = d.y;
+          float mu = dot(d, sDir);
+          float sunDot = max(mu, 0.0);
+          if (h < 0.0) {
+            return mix(uHorizon * 0.70, uGround, smoothstep(0.0, -0.35, h));
+          }
+          // Optical depth & spectral Rayleigh/Mie phases
+          float optDepth = exp(-max(h, 0.0) * 4.4);
+          float rayleighPhase = 0.75 * (1.0 + mu * mu);
+          float g = 0.78;
+          float miePhase = (1.0 - g * g) / (4.0 * 3.14159265 * pow(max(0.035, 1.0 + g * g - 2.0 * g * mu), 1.5));
+
+          vec3 zenithGrad = mix(uHorizon, mix(uMid, uTop, smoothstep(0.14, 0.80, h)), smoothstep(0.0, 0.28, h));
+          vec3 betaR = vec3(0.42, 0.66, 1.0);
+          vec3 rayleigh = mix(uMid, uTop * 1.15, 0.35) * betaR * rayleighPhase * 0.20 * (1.0 - optDepth * 0.32);
+          vec3 mie = uSunColor * min(miePhase * 0.22, 0.95) * (0.45 + 0.55 * optDepth);
+          vec3 duskBand = mix(uHorizon, uSunColor, 0.44) * pow(optDepth, 1.55) * (0.28 + 0.52 * pow(sunDot, 2.0));
+          return zenithGrad + rayleigh + mie + duskBand * 0.38;
+        }
+
         void main() {
           vec3 d = normalize(vDir);
           float h = d.y;
-          vec3 col;
-          if (h >= 0.0) {
-            float t1 = smoothstep(0.0, 0.24, h);
-            float t2 = smoothstep(0.18, 0.78, h);
-            col = mix(uHorizon, uMid, t1);
-            col = mix(col, uTop, t2);
-          } else {
-            col = mix(uHorizon * 0.75, uGround, smoothstep(0.0, -0.35, h));
+          vec3 sDir = normalize(uSunDir);
+          float mu = dot(d, sDir);
+          float sunDot = max(mu, 0.0);
+
+          vec3 col = evalSky(d, sDir);
+
+          // Crisp solar disk + warm Mie corona (kept below bloom blowout!)
+          col += uSunColor * pow(sunDot, 9.0) * 0.22;
+          col += uSunColor * pow(sunDot, 72.0) * 0.55;
+          col += vec3(1.0, 0.95, 0.86) * smoothstep(0.9987, 0.9995, sunDot) * 1.25;
+
+          // Ray-marched 3D Perlin-Worley broken cloud layer above the mountain peaks
+          if (h > 0.035) {
+            float yMin = 380.0;
+            float yMax = 680.0;
+            float t0 = yMin / max(h, 0.035);
+            float t1 = yMax / max(h, 0.035);
+            float distCap = min(t1 - t0, 1800.0);
+            int steps = int(clamp(uCloudSteps, 6.0, 22.0));
+            float dt = distCap / float(steps);
+            // Interleaved hash jitter eliminates horizontal slicing/banding!
+            float jitter = hash21(gl_FragCoord.xy + fract(uTime * 0.13) * 37.0);
+            float t = t0 + jitter * dt;
+
+            float trans = 1.0;
+            vec3 cloudLight = vec3(0.0);
+            float hg = 0.30 + 0.70 * pow(sunDot, 5.0);
+            vec3 cShadow = mix(uTop * 0.72, uMid * 0.76, 0.45);
+            vec3 cLit = mix(mix(vec3(0.95, 0.62, 0.48), uSunColor * 1.20, pow(sunDot, 2.0)), vec3(1.0, 0.94, 0.86), hg * 0.34);
+
+            for (int i = 0; i < 22; i++) {
+              if (i >= steps || trans < 0.04) break;
+              vec3 pos = d * t;
+              float hf = clamp((pos.y - yMin) / (yMax - yMin), 0.0, 1.0);
+              float dens = sampleCloud(pos, hf);
+              if (dens > 0.01) {
+                // 2-tap directional self-shadowing toward sun + bright silver-amber rim
+                float dSun1 = sampleCloud(pos + sDir * 85.0, clamp(hf + 0.14, 0.0, 1.0));
+                float dSun2 = sampleCloud(pos + sDir * 195.0, clamp(hf + 0.32, 0.0, 1.0));
+                float shadowT = exp(-(dSun1 + dSun2) * 1.9);
+                float rim = pow(sunDot, 3.0) * (1.0 - dens) * 0.72;
+                vec3 sampleCol = mix(cShadow, cLit, clamp(shadowT * (0.52 + 0.48 * hg) + rim, 0.0, 1.15));
+                float alpha = 1.0 - exp(-dens * dt * 0.0042);
+                cloudLight += trans * sampleCol * alpha;
+                trans *= (1.0 - alpha);
+              }
+              t += dt;
+            }
+            float horizFade = smoothstep(0.035, 0.16, h);
+            col = mix(col, cloudLight + col * trans, horizFade * 0.88);
           }
 
-          // Sun disk + warm Mie dusk halo
-          float sunDot = max(dot(d, uSunDir), 0.0);
-          col += uSunColor * pow(sunDot, 7.0) * 0.36;
-          col += uSunColor * pow(sunDot, 48.0) * 0.55;
-          col += vec3(1.0, 0.94, 0.84) * smoothstep(0.9986, 0.9994, sunDot) * 1.4;
-
-          // Rich GTA-6-style dusk cloud deck lit fiery amber/rose underneath near the sun!
-          if (h > 0.025) {
-            vec2 cp = d.xz / (h + 0.14) * 2.2 + vec2(uTime * 0.0028, 0.0);
-            float c1 = sin(cp.x * 1.6 + sin(cp.y * 2.3)) * cos(cp.y * 1.3 + cp.x * 0.5);
-            float c2 = sin(cp.x * 3.7 - cp.y * 2.2) * 0.52;
-            float c3 = cos(cp.x * 7.1 + cp.y * 4.4) * 0.24;
-            float cloudRaw = (c1 + c2 + c3) * 0.48 + 0.30;
-            float cloud = smoothstep(0.28, 0.84, cloudRaw) * smoothstep(0.025, 0.16, h) * (1.0 - smoothstep(0.58, 0.92, h));
-            float rimLight = pow(sunDot, 2.2) * 0.92 + 0.12;
-            vec3 cloudDark = mix(uMid * 0.82, uTop * 0.95, 0.35);
-            vec3 cloudLit = mix(vec3(0.95, 0.52, 0.46), uSunColor * 1.28, pow(sunDot, 3.0));
-            vec3 cloudCol = mix(cloudDark, cloudLit, clamp(rimLight * (1.1 - cloudRaw * 0.45), 0.0, 1.0));
-            col = mix(col, cloudCol, cloud * 0.62);
-          }
-
-          // Crisp pinpoint starfield in upper sky (circular anti-aliased stars!)
+          // Crisp pinpoint starfield in upper sky
           if (uStarStrength > 0.01 && h > 0.14) {
             vec2 sp = d.xz / (h + 0.35) * 115.0;
             vec2 cell = floor(sp);
@@ -206,7 +285,7 @@ export class WorldScene {
             }
           }
 
-          gl_FragColor = vec4(col, 1.0);
+          fragColor = vec4(min(col, vec3(1.18)), 1.0);
         }
       `
     });
@@ -221,8 +300,13 @@ export class WorldScene {
     this.mountainGroup = new THREE.Group();
     this.ridgeUniforms = {
       uFog: { value: new THREE.Color(SKY_PRESETS.dusk.fogColor) },
+      uHorizon: { value: new THREE.Color(SKY_PRESETS.dusk.horizon) },
+      uSkyMid: { value: new THREE.Color(SKY_PRESETS.dusk.mid) },
       uRim: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
-      uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() }
+      uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() },
+      uHeightTex: { value: this.heightTex },
+      uHasHeightTex: { value: 0.0 },
+      uWaterY: { value: this.route.seaY - 12.0 }
     };
 
     // Deterministic 2D value noise + ridged multifractal heightfield (true concave valleys & sharp spurs!)
@@ -272,12 +356,16 @@ export class WorldScene {
         const x = Math.cos(a) * radius;
         const z = Math.sin(a) * radius;
 
-        // Ridged multifractal + gentle rolling foothill undulation (seamless 3D coords!)
-        const rid = ridgedFbm(x * 0.0024 + 4.2, z * 0.0024 - 1.8);
+        // Domain-warped ridged multifractal + hydraulic erosion gully carving!
+        const wx = noise2(x * 0.0018 + 2.1, z * 0.0018 - 0.7) * 85;
+        const wz = noise2(x * 0.0018 - 4.3, z * 0.0018 + 3.2) * 85;
+        const rid = ridgedFbm((x + wx) * 0.0024 + 4.2, (z + wz) * 0.0024 - 1.8);
+        const gully = Math.pow(1.0 - Math.abs(noise2(x * 0.0095 + rid * 1.4, z * 0.0095 - rid * 1.2) * 2.0 - 1.0), 2.0);
+        const erosionCarve = (1.0 - gully) * 28.0 * envelope * Math.min(1.0, rid * 1.15);
         const hill = noise2(x * 0.0046 - 2.1, z * 0.0046 + 6.4);
-        const baseY = -36 + envelope * (62 + rid * 245 + hill * 74);
+        const baseY = -36 + envelope * (62 + rid * 245 + hill * 74) - erosionCarve;
         // Subtle spur variation so silhouettes have distinct Mt. Chiliad-style peaks & passes
-        const peaks = Math.max(0, rid - 0.42) * envelope * 135;
+        const peaks = Math.max(0, rid - 0.42) * envelope * 145;
         const y = ir === 0 ? -48 : baseY + peaks;
 
         pos.push(x, y, z);
@@ -307,8 +395,13 @@ export class WorldScene {
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         uFog: this.ridgeUniforms.uFog,
+        uHorizon: this.ridgeUniforms.uHorizon,
+        uSkyMid: this.ridgeUniforms.uSkyMid,
         uRim: this.ridgeUniforms.uRim,
-        uSunDir: this.ridgeUniforms.uSunDir
+        uSunDir: this.ridgeUniforms.uSunDir,
+        uHeightTex: this.ridgeUniforms.uHeightTex,
+        uHasHeightTex: this.ridgeUniforms.uHasHeightTex,
+        uWaterY: this.ridgeUniforms.uWaterY
       },
       vertexShader: /* glsl */ `
         varying vec3 vNormalW;
@@ -320,7 +413,9 @@ export class WorldScene {
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uFog, uRim, uSunDir;
+        uniform vec3 uFog, uHorizon, uSkyMid, uRim, uSunDir;
+        uniform sampler2D uHeightTex;
+        uniform float uHasHeightTex, uWaterY;
         varying vec3 vNormalW;
         varying vec3 vWorld;
 
@@ -340,55 +435,95 @@ export class WorldScene {
         float fbm3(vec2 p) {
           return n2(p) * 0.55 + n2(p * 2.13 + vec2(7.1, 3.4)) * 0.30 + n2(p * 4.41 - vec2(2.7, 9.2)) * 0.15;
         }
+        // 3-scale triplanar rock texture (zero UV stretching on vertical alpine cliffs!)
+        float triplanarRock(vec3 p, vec3 w, float scale) {
+          float xy = fbm3(p.xy * scale);
+          float yz = fbm3(p.yz * scale);
+          float xz = fbm3(p.xz * scale);
+          return xy * w.z + yz * w.x + xz * w.y;
+        }
+        // Soft mountain self-shadow march against baked heightmap.bin
+        float terrainSunShadow(vec3 localPos, vec3 sDir) {
+          if (uHasHeightTex < 0.5) return 1.0;
+          float shade = 1.0;
+          float t = 32.0;
+          for (int i = 0; i < 6; i++) {
+            vec3 sp = localPos + sDir * t;
+            vec2 uv = sp.xz / 2240.0 + 0.5;
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+            float gh = -46.0 + texture2D(uHeightTex, uv).r * 355.0;
+            float diff = gh - sp.y;
+            if (diff > 0.0) shade = min(shade, 1.0 - clamp(diff * 0.035, 0.0, 0.72));
+            t *= 1.65;
+          }
+          return clamp(shade, 0.28, 1.0);
+        }
 
         void main() {
           vec3 N = normalize(vNormalW);
-          // True slope angle from real 3D normal (exact technique GTA 5 & PUBG Mobile use!)
-          float slope = 1.0 - clamp(N.y, 0.0, 1.0);
+          vec3 sDir = normalize(uSunDir);
           float h = vWorld.y;
           float dist = length(vWorld.xz);
 
-          // Organic macro + fine terrain detail (zero repetitive stripes!)
-          float macro = fbm3(vWorld.xz * 0.0085);
-          float detail = fbm3(vWorld.xz * 0.042);
+          // Triplanar weights sharp on vertical faces
+          vec3 tw = pow(abs(N), vec3(4.0));
+          tw /= max(tw.x + tw.y + tw.z, 0.0001);
 
-          // Natural dusk foothills palette: olive-sage grass, dry golden pasture & dark pine slopes
-          vec3 grassLush = vec3(0.20, 0.25, 0.16);
-          vec3 grassDry  = vec3(0.32, 0.29, 0.20);
-          vec3 pineDark  = vec3(0.11, 0.16, 0.12);
-          vec3 grassCol  = mix(grassLush, grassDry, smoothstep(0.32, 0.72, macro));
-          grassCol = mix(grassCol, pineDark, smoothstep(0.45, 0.85, detail) * smoothstep(20.0, 120.0, h) * 0.55);
+          // 3 distinct scales of triplanar rock detail (macro / mid / micro grain)
+          float rMacro = triplanarRock(vWorld, tw, 0.011);
+          float rMid   = triplanarRock(vWorld + vec3(19.3, 7.1, 13.7), tw, 0.048);
+          float rMicro = triplanarRock(vWorld - vec3(4.7, 29.1, 8.3), tw, 0.19);
+          float rockTex = rMacro * 0.45 + rMid * 0.35 + rMicro * 0.20;
 
-          // Exposed weathered granite / sandstone cliff rock on steeper slopes
-          vec3 rockDark  = vec3(0.22, 0.21, 0.22);
-          vec3 rockLight = vec3(0.38, 0.35, 0.33);
-          vec3 rockCol   = mix(rockDark, rockLight, detail * 0.78 + macro * 0.22);
+          // Layered geological strata bending naturally with macro noise
+          float strataWarp = rMacro * 14.0 + rMid * 4.5;
+          float strata = 0.5 + 0.5 * sin((h + strataWarp) * 0.18);
+          float strataFine = 0.5 + 0.5 * sin((h + strataWarp) * 0.62);
+          vec3 rockDark  = vec3(0.18, 0.17, 0.19);
+          vec3 rockLight = vec3(0.39, 0.35, 0.32);
+          vec3 rockWarm  = vec3(0.44, 0.34, 0.27);
+          vec3 rockCol = mix(rockDark, rockLight, rockTex);
+          rockCol = mix(rockCol, rockWarm, smoothstep(0.55, 0.92, strata) * 0.38);
+          rockCol *= 0.86 + 0.24 * strataFine;
+          float roughness = mix(0.88, 0.76, rockTex);
 
-          // Slope-driven grass-to-rock blending (steep faces expose real rock cliffs!)
-          float rockMask = smoothstep(0.22, 0.48, slope + (detail - 0.5) * 0.16)
-                         + smoothstep(145.0, 235.0, h) * 0.55;
-          vec3 albedo = mix(grassCol, rockCol, clamp(rockMask, 0.0, 1.0));
+          // Grass strictly on gentle slopes (N.y > 0.72) and below high alpine treeline
+          float grassMask = smoothstep(0.68, 0.84, N.y + (rMid - 0.5) * 0.12)
+                          * (1.0 - smoothstep(145.0, 215.0, h));
+          vec3 grassCol = mix(vec3(0.18, 0.25, 0.14), vec3(0.31, 0.28, 0.18), rMacro);
+          grassCol = mix(grassCol, vec3(0.10, 0.16, 0.11), smoothstep(0.48, 0.88, rMid) * 0.45);
+          vec3 albedo = mix(rockCol, grassCol, grassMask);
+          roughness = mix(roughness, 0.94, grassMask);
 
-          // Soft alpine snow caps only on the highest ledges where snow can settle
-          float snowMask = smoothstep(210.0, 275.0, h + (macro - 0.5) * 45.0)
-                         * smoothstep(0.58, 0.24, slope);
-          albedo = mix(albedo, vec3(0.76, 0.74, 0.76), snowMask * 0.78);
+          // Snow strictly high up AND never on steep rock!
+          float snowMask = smoothstep(182.0, 250.0, h + (rMacro - 0.5) * 40.0)
+                         * smoothstep(0.70, 0.86, N.y);
+          albedo = mix(albedo, vec3(0.82, 0.84, 0.89), snowMask * 0.90);
+          roughness = mix(roughness, 0.62, snowMask);
 
-          // Real directional golden-hour lighting + cool alpine sky ambient fill!
-          float ndl = max(dot(N, normalize(uSunDir)), 0.0);
-          float wrapLight = max(0.0, (dot(N, normalize(uSunDir)) + 0.28) / 1.28);
+          // Dark wet stone band right at the waterline (high specular sheen!)
+          float wetBand = 1.0 - smoothstep(uWaterY - 2.0, uWaterY + 14.0, h);
+          albedo *= mix(1.0, 0.42, wetBand);
+          roughness = mix(roughness, 0.20, wetBand);
+
+          // One sun + soft heightmap self-shadow + sky environment fill
+          float shadow = terrainSunShadow(vWorld, sDir);
+          float ndl = max(dot(N, sDir), 0.0);
+          vec3 V = normalize(-vWorld);
+          vec3 H = normalize(sDir + V);
+          float specPow = mix(10.0, 64.0, 1.0 - roughness);
+          float spec = pow(max(dot(N, H), 0.0), specPow) * (1.0 - roughness * 0.72) * shadow;
           float skyFill = 0.5 + 0.5 * N.y;
-          vec3 sunTint = mix(vec3(0.24, 0.26, 0.38), uRim * 1.18, wrapLight);
-          vec3 lit = albedo * (sunTint * (0.48 + 0.88 * wrapLight) + vec3(0.18, 0.22, 0.34) * skyFill);
 
-          // Subtle warm rim glow on sun-facing crests
-          vec3 viewDir = normalize(-vWorld);
-          float rim = pow(1.0 - max(dot(N, viewDir), 0.0), 3.0) * max(dot(-viewDir, normalize(uSunDir)), 0.0);
-          lit += uRim * rim * 0.14;
+          vec3 sunLit = uRim * (ndl * shadow * 1.18 + spec * (0.45 + 0.75 * wetBand));
+          vec3 envLit = mix(vec3(0.12, 0.14, 0.22), uSkyMid * 0.68, skyFill);
+          vec3 lit = albedo * (envLit + sunLit * 0.88) + uRim * spec * wetBand * 0.28;
 
-          // Smooth realistic aerial perspective haze matching horizon sky & fog!
-          float hazeT = 1.0 - exp(-pow(max(0.0, dist - 140.0) * 0.00145, 1.35));
-          vec3 col = mix(lit, uFog, clamp(hazeT * 0.86, 0.0, 0.90));
+          // Fade far mountains smoothly into exact Rayleigh/Mie sky scattering color!
+          float viewMu = max(dot(-V, sDir), 0.0);
+          vec3 skyFadeCol = mix(uFog, mix(uHorizon, uRim, 0.45), pow(viewMu, 2.2) * 0.65);
+          float hazeT = 1.0 - exp(-pow(max(0.0, dist - 140.0) * 0.00145, 1.32));
+          vec3 col = mix(lit, skyFadeCol, clamp(hazeT * 0.88, 0.0, 0.94));
           gl_FragColor = vec4(col, 1.0);
         }
       `
@@ -397,6 +532,96 @@ export class WorldScene {
     const terrainMesh = new THREE.Mesh(geo, mat);
     terrainMesh.frustumCulled = false;
     this.mountainGroup.add(terrainMesh);
+
+    // Load precomputed offline hydraulic-erosion heightmap (1.2M droplets, ridged warp, gullies, talus-clamped!)
+    fetch('./terrain/heightmap.bin')
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((buf) => {
+        if (!buf) return;
+        const hData = new Uint16Array(buf);
+        const mapSize = 256;
+        if (hData.length !== mapSize * mapSize) return;
+        // Upload baked heightmap into GPU DataTexture for mountain self-shadows & volumetric sun shafts!
+        const rgba = new Uint8Array(mapSize * mapSize * 4);
+        for (let k = 0; k < hData.length; k++) {
+          const v8 = hData[k] >> 8;
+          rgba[k * 4] = v8;
+          rgba[k * 4 + 1] = v8;
+          rgba[k * 4 + 2] = v8;
+          rgba[k * 4 + 3] = 255;
+        }
+        const hTex = new THREE.DataTexture(rgba, mapSize, mapSize, THREE.RGBAFormat);
+        hTex.minFilter = THREE.LinearFilter;
+        hTex.magFilter = THREE.LinearFilter;
+        hTex.wrapS = THREE.ClampToEdgeWrapping;
+        hTex.wrapT = THREE.ClampToEdgeWrapping;
+        hTex.needsUpdate = true;
+        this.heightTex = hTex;
+        this.hasHeightTex = 1.0;
+        this.ridgeUniforms.uHeightTex.value = hTex;
+        this.ridgeUniforms.uHasHeightTex.value = 1.0;
+        if (this.airMarchUniforms) {
+          this.airMarchUniforms.uHeightTex.value = hTex;
+          this.airMarchUniforms.uHasHeightTex.value = 1.0;
+        }
+        const gridN = 140;
+        const span = 2240;
+        const half = span * 0.5;
+        const hPos = new Float32Array((gridN + 1) * (gridN + 1) * 3);
+        const hUv = new Float32Array((gridN + 1) * (gridN + 1) * 2);
+        const hIdx = [];
+        for (let gz = 0; gz <= gridN; gz++) {
+          const vz = gz / gridN;
+          const z = vz * span - half;
+          for (let gx = 0; gx <= gridN; gx++) {
+            const vx = gx / gridN;
+            const x = vx * span - half;
+            const fx = vx * (mapSize - 1);
+            const fz = vz * (mapSize - 1);
+            const ix0 = Math.min(mapSize - 2, fx | 0);
+            const iz0 = Math.min(mapSize - 2, fz | 0);
+            const tx = fx - ix0, tz = fz - iz0;
+            const h00 = hData[iz0 * mapSize + ix0];
+            const h10 = hData[iz0 * mapSize + ix0 + 1];
+            const h01 = hData[(iz0 + 1) * mapSize + ix0];
+            const h11 = hData[(iz0 + 1) * mapSize + ix0 + 1];
+            const hNorm =
+              (h00 * (1 - tx) * (1 - tz) +
+                h10 * tx * (1 - tz) +
+                h01 * (1 - tx) * tz +
+                h11 * tx * tz) / 65535;
+
+            const vi = gz * (gridN + 1) + gx;
+            const y = -46 + hNorm * 355;
+            hPos[vi * 3] = x;
+            hPos[vi * 3 + 1] = y;
+            hPos[vi * 3 + 2] = z;
+            hUv[vi * 2] = vx;
+            hUv[vi * 2 + 1] = vz;
+          }
+        }
+        const stride = gridN + 1;
+        for (let gz = 0; gz < gridN; gz++) {
+          for (let gx = 0; gx < gridN; gx++) {
+            const a = gz * stride + gx;
+            const b = a + 1;
+            const c = a + stride;
+            const d = c + 1;
+            // (c - a) x (b - a) = +Z x +X = +Y upward normal!
+            hIdx.push(a, c, b, b, c, d);
+          }
+        }
+        const eGeo = new THREE.BufferGeometry();
+        eGeo.setAttribute('position', new THREE.BufferAttribute(hPos, 3));
+        eGeo.setAttribute('uv', new THREE.BufferAttribute(hUv, 2));
+        eGeo.setIndex(hIdx);
+        eGeo.computeVertexNormals();
+        const eMesh = new THREE.Mesh(eGeo, mat);
+        eMesh.frustumCulled = false;
+        this.mountainGroup.add(eMesh);
+        terrainMesh.visible = false;
+      })
+      .catch(() => { /* Keep instant polar fallback seamlessly */ });
 
     // Continuous valley floor beneath the mountain ring so there is NEVER empty air
     const floorGeo = new THREE.PlaneGeometry(2600, 2600);
@@ -415,57 +640,139 @@ export class WorldScene {
     const startPt = this.route.sample(0);
     const endPt = this.route.sample(this.route.length);
 
-    // Animated GLSL Sunset Water Shader (gentle ripples, Fresnel sky & golden sun-path reflections!)
+    // 64-Wave Gravity-Dispersion Sea Shader (w = sqrt(g*k), Fresnel, shallow turquoise, crest/shore foam, vehicle wake!)
     this.waterUniforms = {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() },
       uSunColor: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
       uHorizon: { value: new THREE.Color(SKY_PRESETS.dusk.horizon) },
-      uFog: { value: new THREE.Color(SKY_PRESETS.dusk.fogColor) }
+      uSkyTop: { value: new THREE.Color(SKY_PRESETS.dusk.top) },
+      uFog: { value: new THREE.Color(SKY_PRESETS.dusk.fogColor) },
+      uVehiclePos: { value: this.vehiclePos },
+      uVehicleSpeed: { value: 0 },
+      uWaveCount: { value: this.perfTier.waveCount }
     };
     const waterMat = new THREE.ShaderMaterial({
-      uniforms: this.waterUniforms,
+      transparent: true,
+      uniforms: {
+        ...this.waterUniforms,
+        uAlpha: { value: 0.98 }
+      },
       vertexShader: /* glsl */ `
+        uniform float uTime;
         varying vec3 vWorldPos;
+        varying float vCrest;
+        varying float vShore;
         void main(){
-          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vec3 p = position;
+          vec4 wp0 = modelMatrix * vec4(p, 1.0);
+          // Vertex swells matching real deep-water gravity-wave dispersion speed w = sqrt(9.81 * k)
+          float hSum = 0.0;
+          for (int i = 0; i < 8; i++) {
+            float fi = float(i);
+            float ang = fi * 2.39996 + 0.4;
+            vec2 dir = vec2(cos(ang), sin(ang));
+            float wl = mix(92.0, 14.0, fi / 7.0);
+            float k = 6.283185 / wl;
+            float omega = sqrt(9.81 * k);
+            float amp = mix(0.46, 0.06, fi / 7.0);
+            hSum += sin(dot(wp0.xz, dir) * k + omega * uTime + fi * 1.7) * amp;
+          }
+          p.y += hSum;
+          vCrest = smoothstep(0.28, 0.95, hSum);
+          vShore = 1.0 - smoothstep(140.0, 225.0, length(position.xz));
+          vec4 wp = modelMatrix * vec4(p, 1.0);
           vWorldPos = wp.xyz;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform float uTime;
-        uniform vec3 uSunDir, uSunColor, uHorizon, uFog;
+        uniform float uTime, uAlpha, uVehicleSpeed, uWaveCount;
+        uniform vec3 uSunDir, uSunColor, uHorizon, uSkyTop, uFog, uVehiclePos;
         varying vec3 vWorldPos;
+        varying float vCrest;
+        varying float vShore;
+
         void main(){
-          vec2 p = vWorldPos.xz * 0.095;
-          float w1 = sin(p.x * 1.4 + uTime * 1.1 + cos(p.y * 0.9 - uTime * 0.6));
-          float w2 = cos(p.y * 2.1 - uTime * 1.4 + sin(p.x * 1.3 + uTime * 0.5));
-          vec3 N = normalize(vec3((w1 + w2) * 0.045, 1.0, (w2 - w1) * 0.045));
+          // Sum up to 64 waves (golden-angle directions, deep-water gravity dispersion omega = sqrt(9.81 * k))!
+          vec2 grad = vec2(0.0);
+          float hAccum = 0.0;
+          int wc = int(clamp(uWaveCount, 24.0, 64.0));
+          for (int i = 0; i < 64; i++) {
+            if (i >= wc) break;
+            float fi = float(i);
+            float t = fi / 63.0;
+            float ang = fi * 2.3999632 + sin(fi * 0.71) * 0.25;
+            vec2 dir = vec2(cos(ang), sin(ang));
+            float wl = mix(78.0, 1.4, pow(t, 1.35));
+            float k = 6.2831853 / wl;
+            float omega = sqrt(9.81 * k);
+            float amp = mix(0.18, 0.0045, pow(t, 1.05));
+            float ph = dot(vWorldPos.xz, dir) * k + omega * uTime + fi * 2.13;
+            hAccum += sin(ph) * amp;
+            grad += dir * (cos(ph) * amp * k);
+          }
+
+          // Dynamic low-pass vehicle wake & spray ripples when riding close to water surface
+          vec2 dv = vWorldPos.xz - uVehiclePos.xz;
+          float dVeh = length(dv);
+          float heightAbove = max(0.0, uVehiclePos.y - vWorldPos.y);
+          float lowPass = (1.0 - smoothstep(2.0, 26.0, heightAbove)) * clamp(uVehicleSpeed / 22.0, 0.0, 1.0);
+          float wakeRing = sin(dVeh * 1.45 - uTime * 9.5) * exp(-dVeh * 0.048) * lowPass;
+          float wakeFoam = smoothstep(0.15, 0.75, exp(-dVeh * 0.055) * lowPass * (0.6 + 0.4 * sin(dVeh * 2.2 - uTime * 11.0)));
+          grad += normalize(dv + vec2(0.0001)) * wakeRing * 0.14;
+
+          vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
           vec3 V = normalize(cameraPosition - vWorldPos);
-          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-          vec3 deepCol = vec3(0.06, 0.14, 0.24);
-          vec3 col = mix(deepCol, uHorizon * 0.85, fresnel * 0.72 + 0.12);
-          // Crisp golden sunset glitter path dancing across ripples!
-          vec3 H = normalize(uSunDir + V);
-          float spec = pow(max(dot(N, H), 0.0), 64.0) * 1.35 + pow(max(dot(N, H), 0.0), 12.0) * 0.28;
+          vec3 sDir = normalize(uSunDir);
+
+          // True Schlick Fresnel (F0 = 0.02 for seawater)
+          float cosTheta = max(dot(N, V), 0.0);
+          float fresnel = 0.02 + 0.98 * pow(1.0 - cosTheta, 5.0);
+
+          // Deep indigo-blue water -> crystal turquoise in shallow coastal/shoreline margins!
+          float shallow = clamp(vShore * 0.85 + smoothstep(2.0, -0.3, hAccum) * 0.10, 0.0, 1.0);
+          float shoreWave = smoothstep(0.58, 0.92, vShore + sin(uTime * 1.8 + hAccum * 4.0) * 0.12);
+          vec3 deepCol = vec3(0.025, 0.08, 0.16);
+          vec3 turquoise = vec3(0.06, 0.38, 0.44);
+          vec3 waterBody = mix(deepCol, turquoise, shallow * 0.82);
+
+          // Wave-bent mirror reflection of dusk sky & peaks
+          vec3 R = reflect(-V, N);
+          float ry = clamp(R.y, 0.0, 1.0);
+          vec3 reflSky = mix(uHorizon, uSkyTop, smoothstep(0.0, 0.62, ry));
+          reflSky += uSunColor * pow(max(dot(R, sDir), 0.0), 18.0) * 0.45;
+          vec3 col = mix(waterBody, reflSky, clamp(fresnel * 0.92 + 0.08, 0.0, 0.96));
+
+          // Crest whitecaps + shoreline surf foam + vehicle wake spray!
+          float crestFoam = smoothstep(0.24, 0.75, vCrest + hAccum * 0.65);
+          float foam = clamp(crestFoam * 0.52 + shoreWave * 0.68 + wakeFoam * 0.82, 0.0, 0.92);
+          vec3 foamCol = mix(vec3(0.84, 0.90, 0.95), uSunColor, 0.25);
+          col = mix(col, foamCol, foam);
+
+          // Crisp golden solar glitter specular across the 64-wave normals
+          vec3 H = normalize(sDir + V);
+          float spec = pow(max(dot(N, H), 0.0), 140.0) * 1.85 + pow(max(dot(N, H), 0.0), 18.0) * 0.24;
           col += uSunColor * spec;
+
           float d = length(cameraPosition - vWorldPos);
-          col = mix(col, uFog, clamp(1.0 - exp(-d * 0.00085), 0.0, 0.88));
-          gl_FragColor = vec4(col, 1.0);
+          col = mix(col, uFog, clamp(1.0 - exp(-d * 0.00085), 0.0, 0.90));
+          gl_FragColor = vec4(col, mix(uAlpha, 0.96, clamp(fresnel * 0.5 + foam * 0.4 + spec * 0.35, 0.0, 1.0)));
         }
       `
     });
+    this.waterMat = waterMat;
 
-    // Alpine lake Mirror Lake — nestled safely BELOW & BESIDE the right scenic valley overlook!
-    const lakeGeo = new THREE.CircleGeometry(210, 40);
+    // Alpine lake Mirror Lake — subdivided plane for true Gerstner 3D wave vertex motion!
+    const lakeGeo = new THREE.CircleGeometry(210, 48);
     lakeGeo.rotateX(-Math.PI / 2);
     const lake = new THREE.Mesh(lakeGeo, waterMat);
-    lake.position.set(startPt.x + 245, startPt.y - 34, startPt.z - 220);
+    this.lakePos = new THREE.Vector3(startPt.x + 245, startPt.y - 34, startPt.z - 220);
+    lake.position.copy(this.lakePos);
     this.scene.add(lake);
 
-    // Coastal sea near finish (Starlight Point — strictly below sea-level road!)
-    const seaGeo = new THREE.PlaneGeometry(5200, 5200);
+    // Coastal sea near finish (Starlight Point — subdivided for real rolling Gerstner swells!)
+    const seaGeo = new THREE.PlaneGeometry(5200, 5200, 32, 32);
     seaGeo.rotateX(-Math.PI / 2);
     const sea = new THREE.Mesh(seaGeo, waterMat);
     sea.position.set(endPt.x, this.route.seaY - 2.0, endPt.z - 1200);
@@ -571,11 +878,11 @@ export class WorldScene {
     this.roadMat = new THREE.MeshStandardMaterial({
       map: roadTex.map,
       roughnessMap: roadTex.roughnessMap,
-      bumpMap: roadTex.bumpMap,
-      bumpScale: 0.048,
-      roughness: 0.54,
-      metalness: 0.28,
-      envMapIntensity: 1.32
+      normalMap: roadTex.normalMap,
+      normalScale: new THREE.Vector2(0.035, 0.035),
+      roughness: 0.46,
+      metalness: 0.22,
+      envMapIntensity: 1.15
     });
 
     const terrainTex = createTerrainTexture();
@@ -912,6 +1219,7 @@ export class WorldScene {
     const houseWallMatrices = [];
     const houseRoofMatrices = [];
     const houseModelMatrices = [];
+    const housePlinthMatrices = [];
     const tunnelGlowPositions = [];
     const distantLightPositions = [];
 
@@ -988,17 +1296,32 @@ export class WorldScene {
       // Italian hillside villas grounded with exact _terrainMetrics() height!
       if ((stageIdx === 2 || stageIdx === 5) && i % 10 === 0) {
         const side = seeded(i * 4.7) > 0.4 ? 1 : -1;
-        const rawDist = hw + 15 + seeded(i * 7.3) * 16;
+        const rawDist = hw + 14 + seeded(i * 7.3) * 14;
         const { effOff, wy: gY, safeMax } = this._terrainMetrics(i, rawDist * side);
-        if (Math.abs(rawDist) < safeMax - 4 && Math.abs(effOff) > hw + 10) {
-          const wx = px + rx * effOff;
-          const wz = pz + rz * effOff;
+        if (Math.abs(rawDist) < safeMax - 5.5 && Math.abs(effOff) > hw + 10) {
+          // Sample lowest ground height under all 4 footprint corners so house NEVER floats!
           const wScale = 1.0 + seeded(i * 9.3) * 0.55;
           const hScale = 0.85 + seeded(i * 2.9) * 0.65;
-          // Embed foundation 1.5m into slope so villa never floats on steep hills!
-          const hy = gY + 3.2 * hScale - 1.5;
+          const iPrev = Math.max(0, i - 2);
+          const iNext = Math.min(this.route.count - 1, i + 2);
+          const edgeOff = effOff + Math.sign(effOff) * 4.5 * wScale;
+          const minCornerY = Math.min(
+            gY,
+            this._terrainMetrics(i, edgeOff).wy,
+            this._terrainMetrics(iPrev, edgeOff).wy,
+            this._terrainMetrics(iNext, edgeOff).wy
+          );
+          // Skip extreme cliff drop-offs (> 5.0m across footprint) so every house sits naturally on a hill!
+          if (gY - minCornerY > 5.0) continue;
+
+          const wx = px + rx * effOff;
+          const wz = pz + rz * effOff;
+          const hYaw = heading + (seeded(i * 1.9) - 0.5) * 0.36;
+          // Seat strictly at lowest footprint corner so no wall or fence hangs in air
+          const floorY = minCornerY - 0.35;
+          const hy = floorY + 3.2 * hScale;
           dummy.position.set(wx, hy, wz);
-          dummy.rotation.set(0, heading + (seeded(i * 1.9) - 0.5) * 0.4, 0);
+          dummy.rotation.set(0, hYaw, 0);
           dummy.scale.set(wScale, hScale, wScale);
           dummy.updateMatrix();
           houseWallMatrices.push(dummy.matrix.clone());
@@ -1008,11 +1331,37 @@ export class WorldScene {
           dummy.updateMatrix();
           houseRoofMatrices.push(dummy.matrix.clone());
 
-          // Exact grounded base transform for Blender house.glb InstancedMesh upgrade!
-          dummy.position.set(wx, gY - 1.4, wz);
-          dummy.scale.set(wScale * 1.05, hScale * 1.05, wScale * 1.05);
+          // Exact grounded transform for Blender house.glb InstancedMesh upgrade!
+          dummy.position.set(wx, floorY, wz);
+          dummy.scale.set(wScale * 0.90, hScale * 0.94, wScale * 0.90);
           dummy.updateMatrix();
           houseModelMatrices.push(dummy.matrix.clone());
+
+          // Natural broad rounded grassy/rocky hillside knoll under EVERY house (ZERO sharp box edges!)
+          dummy.position.set(wx, floorY - 5.2, wz);
+          dummy.rotation.set(0, hYaw, 0);
+          dummy.scale.set(wScale * 1.78, 1.0, wScale * 1.78);
+          dummy.updateMatrix();
+          housePlinthMatrices.push(dummy.matrix.clone());
+
+          // Surround every hillside house with a lush grove of real 3D conifer pines!
+          for (let tp = 0; tp < 5; tp++) {
+            const ang = (tp / 5) * Math.PI * 2 + seeded(i * 3.7 + tp * 1.9) * 0.7;
+            const tr = 6.2 * wScale + seeded(i * 5.3 + tp * 2.7) * 5.5;
+            const txOff = effOff + Math.cos(ang) * tr;
+            if (Math.abs(txOff) < hw + 5.8) continue; // keep road & guardrail 100% clear!
+            const tInfo = this._terrainMetrics(i, txOff);
+            if (Math.abs(txOff) > tInfo.safeMax - 1.5) continue;
+            const tzOff = Math.sin(ang) * tr;
+            const twx = px + rx * txOff - rz * tzOff;
+            const twz = pz + rz * txOff + rx * tzOff;
+            const tsc = 0.9 + seeded(i * 7.1 + tp * 4.3) * 0.85;
+            dummy.position.set(twx, Math.min(tInfo.wy, floorY + 0.4) - 1.6, twz);
+            dummy.rotation.set(0, seeded(i + tp * 11) * Math.PI * 2, 0);
+            dummy.scale.set(tsc, tsc * (0.95 + seeded(tp * 2.3) * 0.25), tsc);
+            dummy.updateMatrix();
+            pineTreeMatrices.push({ s, mat: dummy.matrix.clone() });
+          }
         }
       }
 
@@ -1024,40 +1373,26 @@ export class WorldScene {
         distantLightPositions.push(new THREE.Vector3(wx, Math.max(this.route.seaY + 4, py - 24 - seeded(i * 8.1) * 35), wz));
       }
 
-      // Trees & Cypresses grounded EXACTLY onto the terrain mesh (ZERO floating trees!)
+      // Trees grounded EXACTLY onto terrain (dense lush conifer groves across ALL stages including Hilltop Village!)
       if (s < 6840 || s > 7260) {
-        const treeDensity = stageIdx === 1 ? 0.92 : stageIdx === 3 ? 0.25 : stageIdx === 5 ? 0.55 : 0.65;
+        const treeDensity = stageIdx === 1 ? 0.95 : stageIdx === 2 ? 0.88 : stageIdx === 3 ? 0.40 : stageIdx === 5 ? 0.78 : 0.76;
         for (const side of [-1, 1]) {
           const r = seeded(i * 3.1 + side * 19.7);
           if (r > treeDensity) continue;
-          const rawDist = hw + 9.0 + seeded(i * 5.7 + side * 7.3) * 28;
+          const rawDist = hw + 8.5 + seeded(i * 5.7 + side * 7.3) * 32;
           const { effOff, wy: gY, safeMax } = this._terrainMetrics(i, rawDist * side);
-          // Skip trees beyond trimmed hairpin terrain skirt!
           if (Math.abs(rawDist) > safeMax - 2.5 || Math.abs(effOff) < hw + 6.5) continue;
           const wx = px + rx * effOff;
           const wz = pz + rz * effOff;
-          // Embed roots deeply (-1.65m) into slope so even steep chords NEVER show gaps or floating trunks!
-          const wy = gY - 1.65;
-          const sc = 0.85 + seeded(i * 8.3 + side * 3.1) * 0.95;
-          const cardH = stageIdx === 2 || stageIdx === 5 ? 11.2 * sc : 10.6 * sc;
+          const wy = gY - 1.75;
+          const sc = 0.92 + seeded(i * 8.3 + side * 3.1) * 1.05;
           const baseYaw = r * Math.PI * 2;
-          // 2 crossed perpendicular planes per tree = lush 3D volume from EVERY angle at tiny GPU cost!
-          for (let p = 0; p < 2; p++) {
-            dummy.position.set(wx, wy + cardH * 0.5, wz);
-            dummy.rotation.set(0, baseYaw + p * (Math.PI / 2), 0);
-            dummy.scale.set(sc, sc, sc);
-            dummy.updateMatrix();
-            if (stageIdx === 2 || stageIdx === 5) cypressCardMatrices.push(dummy.matrix.clone());
-            else pineCardMatrices.push(dummy.matrix.clone());
-          }
-          // One single real 3D Blender conifer instance per tree position (keep s < 12000 tagged for chunk culling!)
-          if (stageIdx !== 2 && stageIdx !== 5) {
-            dummy.position.set(wx, wy, wz);
-            dummy.rotation.set(0, baseYaw, 0);
-            dummy.scale.set(sc, sc * (0.94 + seeded(i * 6.1) * 0.24), sc);
-            dummy.updateMatrix();
-            pineTreeMatrices.push({ s, mat: dummy.matrix.clone() });
-          }
+          // Use lush real 3D Blender conifer pines on every stage (no flat cypress cutout cards!)
+          dummy.position.set(wx, wy, wz);
+          dummy.rotation.set(0, baseYaw, 0);
+          dummy.scale.set(sc, sc * (0.94 + seeded(i * 6.1) * 0.24), sc);
+          dummy.updateMatrix();
+          pineTreeMatrices.push({ s, mat: dummy.matrix.clone() });
         }
       }
 
@@ -1202,6 +1537,32 @@ export class WorldScene {
       if (roofMesh.instanceColor) roofMesh.instanceColor.needsUpdate = true;
     }
 
+    // Natural broad rounded grassy/earthy hillside mounds blending seamlessly under EVERY house!
+    if (housePlinthMatrices.length) {
+      const moundGeo = new THREE.CylinderGeometry(5.6, 11.8, 10.8, 14, 2);
+      const mp = moundGeo.attributes.position;
+      for (let k = 0; k < mp.count; k++) {
+        const vx = mp.getX(k), vy = mp.getY(k), vz = mp.getZ(k);
+        // Subtle organic earth contour around outer rim while keeping top flat terrace for the house!
+        if (vy < 4.5) {
+          const jitter = 0.88 + seeded(vx * 0.9 + vz * 1.1 + vy * 0.4) * 0.24;
+          mp.setX(k, vx * jitter);
+          mp.setZ(k, vz * jitter);
+        }
+      }
+      moundGeo.computeVertexNormals();
+      const moundMat = new THREE.MeshStandardMaterial({
+        map: this.terrainMat.map,
+        bumpMap: this.terrainMat.bumpMap,
+        bumpScale: 0.45,
+        color: 0x6c7258,
+        roughness: 0.95,
+        metalness: 0.02,
+        envMapIntensity: 0.45
+      });
+      makeInst(moundGeo, moundMat, housePlinthMatrices);
+    }
+
     // Lazy-upgrade pines & hillside villas to real Blender Draco .glb InstancedMeshes!
     if (pineTreeMatrices.length || houseModelMatrices.length) {
       Promise.all([
@@ -1219,6 +1580,8 @@ export class WorldScene {
             const parts = [];
             gltf.scene.traverse((n) => {
               if (!n.isMesh) return;
+              // Skip stray 300m glass/yard slab inside house.glb!
+              if ((n.name || '').includes('Cube.001')) return;
               const geo = n.geometry.clone();
               geo.applyMatrix4(n.matrixWorld);
               const mat = n.material.clone();
@@ -1263,6 +1626,8 @@ export class WorldScene {
             const parts = [];
             gltf.scene.traverse((n) => {
               if (!n.isMesh) return;
+              // Skip stray 300m glass/yard slab inside house.glb!
+              if ((n.name || '').includes('Cube.001')) return;
               const geo = n.geometry.clone();
               geo.applyMatrix4(n.matrixWorld);
               const mat = n.material.clone();
@@ -1436,6 +1801,7 @@ export class WorldScene {
         new THREE.PointsMaterial({
           map: glowTex,
           size: 5.5,
+          alphaTest: 0.02,
           transparent: true,
           opacity: 0.78,
           depthWrite: false,
@@ -1445,6 +1811,403 @@ export class WorldScene {
       dPts.frustumCulled = false;
       this.scene.add(dPts);
     }
+  }
+
+  /** Clean procedural roadside boulders (no bulky curb blocks clashing with guardrail!) */
+  _initRoadDetails() {
+    const hw = ROAD_HALF_WIDTH;
+    const step = this.route.step;
+    const dummy = new THREE.Object3D();
+    dummy.rotation.order = 'YXZ';
+    this.curbMat = null;
+
+    // Procedural displaced angular roadside boulders (grounded with _terrainMetrics, skip tunnel!)
+    const rockGeo = new THREE.IcosahedronGeometry(1.0, 1);
+    const rPosAttr = rockGeo.attributes.position;
+    for (let k = 0; k < rPosAttr.count; k++) {
+      const vx = rPosAttr.getX(k), vy = rPosAttr.getY(k), vz = rPosAttr.getZ(k);
+      const disp = 0.72 + seeded(vx * 3.1 + vy * 5.7 + vz * 7.3) * 0.46;
+      rPosAttr.setXYZ(k, vx * disp, vy * disp * 0.72, vz * disp);
+    }
+    rockGeo.computeVertexNormals();
+    const rockMats = [];
+    for (let i = 10; i < this.route.count - 10; i += 9) {
+      const s = i * step;
+      if (s > 6800 && s < 7300) continue; // never inside tunnel
+      if (seeded(i * 1.93) < 0.42) continue;
+      const side = seeded(i * 4.1) > 0.5 ? 1 : -1;
+      const rawOff = side * (hw + 4.8 + seeded(i * 6.7) * 14);
+      const { effOff, wy } = this._terrainMetrics(i, rawOff);
+      if (wy < this.route.seaY + 1) continue;
+      const sc = 0.8 + seeded(i * 9.3) * 2.1;
+      dummy.position.set(this.route.px[i] + this.route.rx[i] * effOff, wy + sc * 0.25, this.route.pz[i] + this.route.rz[i] * effOff);
+      dummy.rotation.set(seeded(i) * 0.8, seeded(i * 2.1) * Math.PI * 2, seeded(i * 3.3) * 0.6);
+      dummy.scale.set(sc * (0.9 + seeded(i * 5.5) * 0.5), sc * 0.78, sc);
+      dummy.updateMatrix();
+      rockMats.push(dummy.matrix.clone());
+    }
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x6c6864, roughness: 0.90, metalness: 0.08, envMapIntensity: 0.55 });
+    const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rockMats.length);
+    rockMats.forEach((m, idx) => rockMesh.setMatrixAt(idx, m));
+    rockMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(rockMesh);
+  }
+
+  /** Volumetric Fog (low drifting valley mist + dusk god-ray light shafts) & 3D angled Rain streaks */
+  _initAtmosphereAndWeather() {
+    // 1. Drifting height-graded valley mist layer below the road
+    const mistGeo = new THREE.PlaneGeometry(1600, 1600);
+    mistGeo.rotateX(-Math.PI / 2);
+    this.mistUniforms = {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(SKY_PRESETS.dusk.fogColor) },
+      uOpacity: { value: 0.24 }
+    };
+    this.valleyMist = new THREE.Mesh(
+      mistGeo,
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: this.mistUniforms,
+        vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+        fragmentShader: /* glsl */ `
+          uniform float uTime, uOpacity;
+          uniform vec3 uColor;
+          varying vec2 vUv;
+          float n(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+          float sn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(n(i),n(i+vec2(1,0)),f.x),mix(n(i+vec2(0,1)),n(i+vec2(1,1)),f.x),f.y); }
+          void main(){
+            vec2 p = vUv * 7.5 + vec2(uTime * 0.018, -uTime * 0.012);
+            float w = sn(p) * 0.6 + sn(p * 2.2 - vec2(uTime * 0.01, 0.0)) * 0.4;
+            float edge = smoothstep(0.5, 0.14, length(vUv - 0.5));
+            gl_FragColor = vec4(uColor, smoothstep(0.28, 0.82, w) * edge * uOpacity);
+          }
+        `
+      })
+    );
+    this.valleyMist.frustumCulled = false;
+    this.scene.add(this.valleyMist);
+
+    // 2. Ray-marched atmospheric light shafts & height fog (tests baked mountain heightmap for sun occlusion!)
+    this.godRayGroup = new THREE.Group();
+    this.airMarchUniforms = {
+      uColor: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
+      uFogColor: { value: new THREE.Color(SKY_PRESETS.dusk.fogColor) },
+      uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() },
+      uHeightTex: { value: this.heightTex },
+      uHasHeightTex: { value: this.hasHeightTex },
+      uMountainOrigin: { value: this.mountainOrigin },
+      uOpacity: { value: 0.22 },
+      uAirSteps: { value: this.perfTier.airSteps },
+      uTime: { value: 0 }
+    };
+    this.godRayMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: this.airMarchUniforms,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main(){
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor, uFogColor, uSunDir, uMountainOrigin;
+        uniform sampler2D uHeightTex;
+        uniform float uHasHeightTex, uOpacity, uAirSteps, uTime;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+
+        float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+        void main(){
+          vec3 rayDir = normalize(vWorldPos - cameraPosition);
+          vec3 sDir = normalize(uSunDir);
+          float maxDist = min(length(vWorldPos - cameraPosition), 480.0);
+          int steps = int(clamp(uAirSteps, 5.0, 16.0));
+          float dt = maxDist / float(steps);
+          float t = h2(gl_FragCoord.xy + fract(uTime * 0.21) * 19.0) * dt;
+          float scatter = 0.0;
+
+          for (int i = 0; i < 16; i++) {
+            if (i >= steps) break;
+            vec3 p = cameraPosition + rayDir * t;
+            // Exponential height fog density near valley floor
+            float hFog = exp(-max(0.0, p.y - (uMountainOrigin.y - 10.0)) * 0.018);
+            // Check whether mountains occlude the sun at this air sample!
+            float vis = 1.0;
+            if (uHasHeightTex > 0.5) {
+              vec3 sunSample = p + sDir * 240.0 - uMountainOrigin;
+              vec2 uv = sunSample.xz / 2240.0 + 0.5;
+              if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+                float mH = -46.0 + texture2D(uHeightTex, uv).r * 355.0;
+                vis = smoothstep(mH - 8.0, mH + 22.0, sunSample.y);
+              }
+            }
+            scatter += vis * hFog * (dt / maxDist);
+            t += dt;
+          }
+
+          float mu = max(dot(rayDir, sDir), 0.0);
+          float mie = pow(mu, 4.0) * 0.85 + 0.15;
+          float mask = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x)
+                     * smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.40, vUv.y);
+          vec3 col = mix(uFogColor * 0.35, uColor, mie);
+          gl_FragColor = vec4(col, scatter * mie * mask * uOpacity);
+        }
+      `
+    });
+    const airPlane = new THREE.Mesh(new THREE.PlaneGeometry(520, 260), this.godRayMat);
+    this.godRayGroup.add(airPlane);
+    this.scene.add(this.godRayGroup);
+
+    // 2b. Pass-level ray-marched 3D Perlin-Worley clouds (ride straight through them — vehicle carves a real hole!)
+    this.passCloudUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(...SKY_PRESETS.dusk.sunDir).normalize() },
+      uSunColor: { value: new THREE.Color(SKY_PRESETS.dusk.sunColor) },
+      uShadowColor: { value: new THREE.Color(SKY_PRESETS.dusk.mid) },
+      uVehiclePos: { value: this.vehiclePos },
+      uCloud3D: { value: this.cloudTex3D }
+    };
+    const passCloudMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.BackSide,
+      uniforms: this.passCloudUniforms,
+      vertexShader: /* glsl */ `
+        out vec3 vCenterW;
+        out vec3 vWorldPos;
+        void main() {
+          vCenterW = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        precision highp sampler3D;
+        uniform float uTime;
+        uniform vec3 uSunDir, uSunColor, uShadowColor, uVehiclePos;
+        uniform sampler3D uCloud3D;
+        in vec3 vCenterW;
+        in vec3 vWorldPos;
+        out vec4 fragColor;
+
+        float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+        void main() {
+          vec3 rayDir = normalize(vWorldPos - cameraPosition);
+          float distExit = length(vWorldPos - cameraPosition);
+          vec3 sDir = normalize(uSunDir);
+
+          // March inward from entry/back face using jittered steps (zero banding!)
+          float maxLen = 30.0;
+          float tStart = max(0.0, distExit - maxLen);
+          int steps = 10;
+          float dt = (distExit - tStart) / float(steps);
+          float t = tStart + h2(gl_FragCoord.xy) * dt;
+
+          float trans = 1.0;
+          vec3 accum = vec3(0.0);
+          float rimPhase = 0.25 + 0.75 * pow(max(dot(rayDir, sDir), 0.0), 3.0);
+
+          for (int i = 0; i < 10; i++) {
+            vec3 wp = cameraPosition + rayDir * t;
+            vec3 q = (wp - vCenterW) / vec3(16.0, 6.2, 16.0);
+            float ellip = 1.0 - dot(q, q);
+            if (ellip > 0.0) {
+              vec3 uvw = wp * 0.048 + vec3(uTime * 0.012, 0.0, uTime * 0.006);
+              float n = texture(uCloud3D, uvw).r;
+              // Real-time vehicle hole carving — punches an open tunnel through the cloud!
+              float dVeh = length(wp - uVehiclePos);
+              float hole = smoothstep(2.6, 7.6, dVeh);
+              float dens = smoothstep(0.32, 0.74, n * ellip * 1.45) * hole;
+              if (dens > 0.01) {
+                float dSun = texture(uCloud3D, uvw + sDir * 0.16).r;
+                float litT = exp(-dSun * 1.65);
+                vec3 cCol = mix(uShadowColor * 0.85, mix(vec3(0.96, 0.94, 0.92), uSunColor, 0.55), clamp(litT * rimPhase + 0.22, 0.0, 1.1));
+                float a = 1.0 - exp(-dens * dt * 0.14);
+                accum += trans * cCol * a;
+                trans *= (1.0 - a);
+              }
+            }
+            t += dt;
+          }
+          float alpha = 1.0 - trans;
+          if (alpha < 0.01) discard;
+          fragColor = vec4(accum / max(alpha, 0.001), alpha * 0.80);
+        }
+      `
+    });
+    this.passClouds = [];
+    const cloudGeo = new THREE.BoxGeometry(32, 12.4, 32);
+    for (const sCloud of [260, 1650, 3400, 5600]) {
+      const pt = this.route.sample(sCloud);
+      const cm = new THREE.Mesh(cloudGeo, passCloudMat);
+      cm.position.set(pt.x, pt.y + 3.4, pt.z);
+      cm.rotation.y = pt.heading;
+      this.scene.add(cm);
+      this.passClouds.push(cm);
+    }
+
+    // 3. 3D Angled Rain Streak Pool (LineSegments tracking camera — 1 draw call!)
+    this.rainCount = 850;
+    this.rainPos = new Float32Array(this.rainCount * 6);
+    this.rainSeed = new Float32Array(this.rainCount * 3);
+    for (let i = 0; i < this.rainCount; i++) {
+      this.rainSeed[i * 3] = (Math.random() - 0.5) * 58;
+      this.rainSeed[i * 3 + 1] = Math.random() * 26;
+      this.rainSeed[i * 3 + 2] = (Math.random() - 0.5) * 68;
+    }
+    const rGeo = new THREE.BufferGeometry();
+    rGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
+    const rMat = new THREE.LineBasicMaterial({
+      color: 0xcbe0ff,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false
+    });
+    this.rainLines = new THREE.LineSegments(rGeo, rMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // 4. Dedicated Guardrail Collision Spark Pool (soft circular glowing embers — ZERO square pixels!)
+    this.sparkMax = 96;
+    this.sparkCursor = 0;
+    this.sparkPos = new Float32Array(this.sparkMax * 3);
+    this.sparkData = Array.from({ length: this.sparkMax }, () => ({ life: 0, vx: 0, vy: 0, vz: 0 }));
+    for (let i = 0; i < this.sparkMax; i++) this.sparkPos[i * 3 + 1] = -9999;
+    const spGeo = new THREE.BufferGeometry();
+    spGeo.setAttribute('position', new THREE.BufferAttribute(this.sparkPos, 3));
+    const sparkTex = createGlowTexture('rgba(255,220,130,1.0)', 'rgba(255,120,24,0.0)');
+    const spMat = new THREE.PointsMaterial({
+      map: sparkTex,
+      color: 0xffc864,
+      size: 0.55,
+      transparent: true,
+      opacity: 0.95,
+      alphaTest: 0.02,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.sparks = new THREE.Points(spGeo, spMat);
+    this.sparks.frustumCulled = false;
+    this.scene.add(this.sparks);
+
+    // 5. Ambient floating sunlit dusk dust motes (soft circular glow sprite — kept well clear of camera lens!)
+    this.moteCount = 48;
+    this.motePos = new Float32Array(this.moteCount * 3);
+    this.moteSeed = new Float32Array(this.moteCount * 3);
+    for (let i = 0; i < this.moteCount; i++) {
+      let mx = (Math.random() - 0.5) * 44;
+      let mz = (Math.random() - 0.5) * 52;
+      if (Math.hypot(mx, mz) < 9) mx += mx >= 0 ? 10 : -10; // never spawn giant mote right in front of lens!
+      this.moteSeed[i * 3] = mx;
+      this.moteSeed[i * 3 + 1] = 1.2 + Math.random() * 8;
+      this.moteSeed[i * 3 + 2] = mz;
+    }
+    const mGeo = new THREE.BufferGeometry();
+    mGeo.setAttribute('position', new THREE.BufferAttribute(this.motePos, 3));
+    const moteTex = createGlowTexture('rgba(255,232,192,0.85)', 'rgba(255,200,140,0.0)');
+    const mMat = new THREE.PointsMaterial({
+      map: moteTex,
+      color: 0xffe4b8,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.28,
+      alphaTest: 0.02,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.motes = new THREE.Points(mGeo, mMat);
+    this.motes.frustumCulled = false;
+    this.motes.visible = false; // clean sky with zero stray floating dots/squares
+    this.scene.add(this.motes);
+  }
+
+  emitSparks(x, y, z, vx, vy, vz, count = 4) {
+    for (let k = 0; k < count; k++) {
+      const i = this.sparkCursor;
+      this.sparkCursor = (this.sparkCursor + 1) % this.sparkMax;
+      const p = this.sparkData[i];
+      p.life = 0.22 + Math.random() * 0.24;
+      p.vx = vx + (Math.random() - 0.5) * 6.5;
+      p.vy = vy + 1.8 + Math.random() * 3.8;
+      p.vz = vz + (Math.random() - 0.5) * 6.5;
+      this.sparkPos[i * 3] = x;
+      this.sparkPos[i * 3 + 1] = y;
+      this.sparkPos[i * 3 + 2] = z;
+    }
+  }
+
+  /** Lazy-loaded real-time planar Reflector on Mirror Lake (High/Ultra only — zero cost on Low/Balanced!) */
+  async _ensurePlanarReflections(enable) {
+    if (!enable) {
+      if (this.lakeReflector) this.lakeReflector.visible = false;
+      if (this.waterMat?.uniforms?.uAlpha) this.waterMat.uniforms.uAlpha.value = 0.98;
+      return;
+    }
+    if (this.lakeReflector) {
+      this.lakeReflector.visible = true;
+      if (this.waterMat?.uniforms?.uAlpha) this.waterMat.uniforms.uAlpha.value = 0.36;
+      return;
+    }
+    if (this._reflectorLoading || !this.lakePos) return;
+    this._reflectorLoading = true;
+    try {
+      const { Reflector } = await import('three/examples/jsm/objects/Reflector.js');
+      const rGeo = new THREE.CircleGeometry(210, 32);
+      const refl = new Reflector(rGeo, {
+        clipBias: 0.004,
+        textureWidth: 512,
+        textureHeight: 512,
+        color: 0x6b7c96
+      });
+      refl.rotation.x = -Math.PI / 2;
+      refl.position.set(this.lakePos.x, this.lakePos.y - 0.14, this.lakePos.z);
+      this.scene.add(refl);
+      this.lakeReflector = refl;
+      const shouldShow = Boolean(this.qualityPreset?.planarReflections);
+      refl.visible = shouldShow;
+      if (shouldShow && this.waterMat?.uniforms?.uAlpha) {
+        this.waterMat.uniforms.uAlpha.value = 0.36;
+      }
+    } catch { /* fallback gracefully to Fresnel shader water */ }
+    this._reflectorLoading = false;
+  }
+
+  applyWeather(weatherKey) {
+    this.weather = weatherKey === 'rain' ? 'rain' : 'clear';
+    const isRain = this.weather === 'rain';
+    if (this.rainLines) this.rainLines.visible = isRain;
+    if (this.roadMat) {
+      // Wet rain asphalt catches razor-sharp specular reflections & headlight pools!
+      this.roadMat.roughness = isRain ? 0.22 : 0.54;
+      this.roadMat.metalness = isRain ? 0.42 : 0.28;
+      this.roadMat.envMapIntensity = isRain ? 1.95 : 1.35;
+      this.roadMat.needsUpdate = true;
+    }
+    if (this.railMat) {
+      this.railMat.roughness = isRain ? 0.16 : 0.34;
+      this.railMat.envMapIntensity = isRain ? 1.75 : 1.25;
+    }
+    if (this.curbMat) {
+      this.curbMat.roughness = isRain ? 0.38 : 0.86;
+    }
+    const basePreset = SKY_PRESETS[this.settings.sky] || SKY_PRESETS.dusk;
+    this.fog.density = basePreset.fogDensity * (isRain ? 1.42 : 1.0);
+    if (this.mistUniforms) this.mistUniforms.uOpacity.value = isRain ? 0.42 : 0.24;
+    if (this.godRayMat) this.godRayMat.uniforms.uOpacity.value = isRain ? 0.03 : 0.085;
   }
 
   _initSkidPool() {
@@ -1545,6 +2308,8 @@ export class WorldScene {
     }
     if (this.ridgeUniforms) {
       this.ridgeUniforms.uFog.value.set(preset.fogColor);
+      this.ridgeUniforms.uHorizon.value.set(preset.horizon);
+      this.ridgeUniforms.uSkyMid.value.set(preset.mid);
       this.ridgeUniforms.uRim.value.set(preset.sunColor);
       this.ridgeUniforms.uSunDir.value.set(...preset.sunDir).normalize();
     }
@@ -1552,10 +2317,24 @@ export class WorldScene {
       this.waterUniforms.uSunDir.value.set(...preset.sunDir).normalize();
       this.waterUniforms.uSunColor.value.set(preset.sunColor);
       this.waterUniforms.uHorizon.value.set(preset.horizon);
+      this.waterUniforms.uSkyTop.value.set(preset.top);
       this.waterUniforms.uFog.value.set(preset.fogColor);
     }
+    if (this.airMarchUniforms) {
+      this.airMarchUniforms.uColor.value.set(preset.sunColor);
+      this.airMarchUniforms.uFogColor.value.set(preset.fogColor);
+      this.airMarchUniforms.uSunDir.value.set(...preset.sunDir).normalize();
+      this.airMarchUniforms.uOpacity.value = this.weather === 'rain' ? 0.08 : (skyKey === 'night' ? 0.05 : 0.22);
+    }
+    if (this.passCloudUniforms) {
+      this.passCloudUniforms.uSunDir.value.set(...preset.sunDir).normalize();
+      this.passCloudUniforms.uSunColor.value.set(preset.sunColor);
+      this.passCloudUniforms.uShadowColor.value.set(preset.mid);
+    }
+    if (this.mistUniforms) this.mistUniforms.uColor.value.set(preset.fogColor);
     this._bakeEnvironment(preset);
     this.skyPreset = preset;
+    if (this.weather === 'rain') this.fog.density = preset.fogDensity * 1.42;
   }
 
   applyQuality(qualityKey) {
@@ -1575,15 +2354,92 @@ export class WorldScene {
     if (typeof this.qualityPreset.exposure === 'number') {
       this.renderer.toneMappingExposure = this.qualityPreset.exposure;
     }
+    // Scale ray-march step counts & wave octaves cleanly per quality preset to stay at 60 fps!
+    const isLow = qualityKey === 'low';
+    const isBal = qualityKey === 'balanced';
+    this.perfTier = {
+      cloudSteps: isLow ? 8 : isBal ? 12 : 18,
+      airSteps: isLow ? 6 : isBal ? 10 : 14,
+      waveCount: isLow ? 32 : isBal ? 48 : 64,
+      reflectorEnabled: Boolean(this.qualityPreset.planarReflections)
+    };
+    if (this.skyUniforms?.uCloudSteps) this.skyUniforms.uCloudSteps.value = this.perfTier.cloudSteps;
+    if (this.airMarchUniforms?.uAirSteps) this.airMarchUniforms.uAirSteps.value = this.perfTier.airSteps;
+    if (this.waterUniforms?.uWaveCount) this.waterUniforms.uWaveCount.value = this.perfTier.waveCount;
+    this._ensurePlanarReflections(Boolean(this.qualityPreset.planarReflections));
   }
 
-  update(dt, time, camera, playerPos, playerS) {
+  update(dt, time, camera, playerPos, playerS, speedMs = 0) {
+    this.vehiclePos.copy(playerPos);
     this.skyUniforms.uTime.value = time;
-    if (this.waterUniforms) this.waterUniforms.uTime.value = time;
+    if (this.waterUniforms) {
+      this.waterUniforms.uTime.value = time;
+      this.waterUniforms.uVehicleSpeed.value = speedMs;
+    }
+    if (this.passCloudUniforms) this.passCloudUniforms.uTime.value = time;
     this.sky.position.copy(camera.position);
-    this.mountainGroup.position.set(camera.position.x, playerPos.y - 12, camera.position.z);
+    this.mountainOrigin.set(camera.position.x, playerPos.y - 12, camera.position.z);
+    this.mountainGroup.position.copy(this.mountainOrigin);
     if (this.valleyFloor) {
       this.valleyFloor.position.set(camera.position.x, playerPos.y - 38, camera.position.z);
+    }
+    if (this.valleyMist) {
+      this.mistUniforms.uTime.value = time;
+      this.valleyMist.position.set(camera.position.x, playerPos.y - 18, camera.position.z);
+    }
+    if (this.godRayGroup) {
+      const sd = this.skyUniforms.uSunDir.value;
+      this.godRayGroup.position.set(camera.position.x + sd.x * 260, playerPos.y + 42, camera.position.z + sd.z * 260);
+      this.godRayGroup.lookAt(camera.position);
+      if (this.airMarchUniforms) this.airMarchUniforms.uTime.value = time;
+    }
+    if (this.rainLines && this.rainLines.visible) {
+      const speedTilt = Math.min(1.6, speedMs * 0.025);
+      const fall = 32 * dt;
+      for (let i = 0; i < this.rainCount; i++) {
+        const sIdx = i * 3;
+        this.rainSeed[sIdx + 1] -= fall;
+        if (this.rainSeed[sIdx + 1] < -2) this.rainSeed[sIdx + 1] = 24;
+        const rx = camera.position.x + this.rainSeed[sIdx];
+        const ry = camera.position.y - 4 + this.rainSeed[sIdx + 1];
+        const rz = camera.position.z + this.rainSeed[sIdx + 2];
+        const pIdx = i * 6;
+        this.rainPos[pIdx] = rx;
+        this.rainPos[pIdx + 1] = ry;
+        this.rainPos[pIdx + 2] = rz;
+        this.rainPos[pIdx + 3] = rx - 0.14;
+        this.rainPos[pIdx + 4] = ry - 1.35;
+        this.rainPos[pIdx + 5] = rz + 0.35 + speedTilt;
+      }
+      this.rainLines.geometry.attributes.position.needsUpdate = true;
+    }
+    if (this.sparks) {
+      let spDirty = false;
+      for (let i = 0; i < this.sparkMax; i++) {
+        const sp = this.sparkData[i];
+        if (sp.life > 0) {
+          sp.life -= dt;
+          if (sp.life <= 0) {
+            this.sparkPos[i * 3 + 1] = -9999;
+          } else {
+            sp.vy -= 14 * dt;
+            this.sparkPos[i * 3] += sp.vx * dt;
+            this.sparkPos[i * 3 + 1] += sp.vy * dt;
+            this.sparkPos[i * 3 + 2] += sp.vz * dt;
+          }
+          spDirty = true;
+        }
+      }
+      if (spDirty) this.sparks.geometry.attributes.position.needsUpdate = true;
+    }
+    if (this.motes) {
+      for (let i = 0; i < this.moteCount; i++) {
+        const sIdx = i * 3;
+        this.motePos[sIdx] = camera.position.x + this.moteSeed[sIdx] + Math.sin(time * 0.4 + i) * 1.4;
+        this.motePos[sIdx + 1] = playerPos.y + 0.5 + this.moteSeed[sIdx + 1] + Math.cos(time * 0.55 + i) * 0.6;
+        this.motePos[sIdx + 2] = camera.position.z + this.moteSeed[sIdx + 2] + Math.sin(time * 0.35 + i * 2) * 1.4;
+      }
+      this.motes.geometry.attributes.position.needsUpdate = true;
     }
 
     // Follow player with directional key + cool rim light

@@ -83,6 +83,37 @@ let currentDpr = Math.min(window.devicePixelRatio || 1, isMobile ? Math.min(1.2,
 renderer.setPixelRatio(currentDpr);
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 
+// Lazy-loaded Emissive Bloom + Filmic Color Grading pipeline (zero initial bloat on Low/Balanced!)
+let postFx = null;
+let postFxLoading = false;
+function shouldUsePostFx() {
+  if (settings.postFx === 'on') return true;
+  if (settings.postFx === 'off') return false;
+  return settings.quality === 'high' || settings.quality === 'ultra';
+}
+function syncPostFx() {
+  const want = shouldUsePostFx();
+  const q = QUALITY_PRESETS[settings.quality] || QUALITY_PRESETS.balanced;
+  const strength = q.bloomStrength || 0.28;
+  if (!want) {
+    return;
+  }
+  if (postFx) {
+    postFx.configure({ bloomStrength: strength, isRain: settings.weather === 'rain', skyKey: settings.sky });
+    postFx.setSize(window.innerWidth, window.innerHeight);
+    return;
+  }
+  if (postFxLoading) return;
+  postFxLoading = true;
+  import('./world/postfx.js')
+    .then(({ createPostPipeline }) => {
+      postFx = createPostPipeline(renderer, world.scene, camera, window.innerWidth, window.innerHeight);
+      postFx.configure({ bloomStrength: strength, isRain: settings.weather === 'rain', skyKey: settings.sky });
+      postFxLoading = false;
+    })
+    .catch(() => { postFxLoading = false; });
+}
+
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.15, 1300);
 
 bootIntro.setProgress(32, 'LOADING TRACK DATA');
@@ -352,7 +383,17 @@ const hud = new HUD(route, {
   onSettingChange: (key, val) => {
     settings[key] = val;
     saveSettings(settings);
-    if (key === 'sky') world.applySky(val);
+    if (key === 'sky') {
+      world.applySky(val);
+      syncPostFx();
+    }
+    if (key === 'weather') {
+      world.applyWeather(val);
+      syncPostFx();
+    }
+    if (key === 'postFx') {
+      syncPostFx();
+    }
     if (key === 'sfxVolume') audio.setSfxVolume(val);
     if (key === 'musicVolume') audio.setMusicVolume(val);
     if (key === 'quality' || key === 'adaptiveDpr') {
@@ -363,6 +404,7 @@ const hud = new HUD(route, {
       renderer.setSize(window.innerWidth, window.innerHeight, false);
       camera.far = settings.quality === 'ultra' ? 1500 : 1300;
       camera.updateProjectionMatrix();
+      syncPostFx();
     }
     hud.syncSettings(settings, CAM_NAMES[camIndex], audio.getCurrentTrack().name, audio.fmMode);
   }
@@ -484,6 +526,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight, false);
+  if (postFx) postFx.setSize(window.innerWidth, window.innerHeight);
 });
 
 // Custom real music file loader (+ button OR drag-and-drop any MP3/WAV/OGG/M4A!)
@@ -819,6 +862,7 @@ let currentFps = 60;
 const FIXED_DT = 1 / 120;
 
 // Boot straight into live dusk title scene!
+syncPostFx();
 setRivalsVisible(false);
 syncEntitiesToScene();
 hud.showTitle(settings);
@@ -898,9 +942,10 @@ function loop(now) {
       if (signalTimer <= 0) hud.setSignal('');
     }
     const inp = readInput(rawDt);
+    const wetGrip = settings.weather === 'rain' ? 0.91 : 1.0;
     accumulator += rawDt;
     while (accumulator >= FIXED_DT) {
-      bike.step(FIXED_DT, inp, settings.transmission);
+      bike.step(FIXED_DT, inp, settings.transmission, wetGrip);
       if (bike.autoRecovered) {
         hud.setSignal('BACK ON TRACK');
         signalTimer = 1.0;
@@ -913,10 +958,20 @@ function loop(now) {
       accumulator -= FIXED_DT;
     }
 
-    // Subtle funny cue on hitting the road boundary / guardrail (edge-triggered + debounced!)
+    // Subtle funny cue + glowing sparks spraying off the guardrail when scraping!
     const isScraping = bike.scrapeIntensity >= 0.24 && Math.abs(bike.speed) > 4;
-    if (isScraping && !wasScraping) {
-      audio.playFaaah();
+    if (isScraping) {
+      const sideSign = Math.sign(bike.d) || 1;
+      world.emitSparks(
+        bike.worldX + bike.roadSample.rx * 0.42 * sideSign,
+        bike.worldY + 0.36,
+        bike.worldZ + bike.roadSample.rz * 0.42 * sideSign,
+        -Math.sin(bike.worldYaw) * Math.min(18, bike.speed * 0.25),
+        0.8,
+        -Math.cos(bike.worldYaw) * Math.min(18, bike.speed * 0.25),
+        3
+      );
+      if (!wasScraping) audio.playFaaah();
     }
     wasScraping = isScraping;
 
@@ -931,8 +986,8 @@ function loop(now) {
           hud.setSignal('IMPACT!');
           signalTimer = 0.65;
         },
-        onNearMiss: (combo, pts, oncoming) => {
-          audio.playWhoosh(0.95, oncoming);
+        onNearMiss: (combo, pts, oncoming, pan = 0) => {
+          audio.playWhoosh(0.95, oncoming, pan);
           hud.setSignal(`${oncoming ? 'ONCOMING' : 'NEAR MISS'} ×${combo}  +${pts}`);
           signalTimer = 1.05;
         }
@@ -951,6 +1006,17 @@ function loop(now) {
     }
 
     topSpeedKmh = Math.max(topSpeedKmh, bike.getSpeedKmh());
+
+    // Subtle wet tire road-spray mist behind the bike when riding fast in Rain!
+    if (settings.weather === 'rain' && Math.abs(bike.speed) > 14) {
+      smokeAccum += rawDt;
+      if (smokeAccum >= 0.065) {
+        smokeAccum = 0;
+        const bx = bike.worldX + Math.sin(bike.worldYaw) * 0.9;
+        const bz = bike.worldZ + Math.cos(bike.worldYaw) * 0.9;
+        world.emitSmoke(bx, bike.worldY + 0.12, bz, (Math.random() - 0.5) * 1.1, 0.9 + Math.random() * 0.6, (Math.random() - 0.5) * 1.1, 0.42);
+      }
+    }
 
     // Skid marks & subtle tire smoke on drifts / hard lean
     if (bike.slip > 0.25 && Math.abs(bike.speed) > 10) {
@@ -977,7 +1043,8 @@ function loop(now) {
       slip: bike.slip,
       boostActive: bike.boostActive,
       shiftCut: bike.shiftTimer > 0,
-      scrape: bike.scrapeIntensity
+      scrape: bike.scrapeIntensity,
+      pan: bike.scrapeIntensity > 0.1 ? Math.sign(bike.d) * 0.78 : 0
     });
 
     if (bike.finished) {
@@ -1008,7 +1075,9 @@ function loop(now) {
 
   syncEntitiesToScene();
   updateCamera(rawDt, elapsed);
-  world.update(rawDt, elapsed, camera, playerRig.root.position, bike.s);
+  const tWorld0 = performance.now();
+  world.update(rawDt, elapsed, camera, playerRig.root.position, bike.s, Math.abs(bike.speed));
+  const worldUpdateMs = performance.now() - tWorld0;
 
   if (state === 'playing' || state === 'countdown') {
     hud.update({
@@ -1026,7 +1095,29 @@ function loop(now) {
     });
   }
 
-  renderer.render(world.scene, camera);
+  const tRender0 = performance.now();
+  let postFxMs = 0;
+  if (postFx && shouldUsePostFx()) {
+    const kmh = state === 'playing' ? bike.getSpeedKmh() : 0;
+    const blurAmt = Math.max(0, Math.min(0.028, ((kmh - 150) / 220) * 0.018 + bike.boostActive * 0.012));
+    postFx.setMotionBlur(blurAmt, elapsed);
+    postFx.render();
+    postFxMs = postFx.timings.frameMs;
+  } else {
+    renderer.render(world.scene, camera);
+  }
+  const cpuRenderMs = performance.now() - tRender0;
+  window.__perfStats = {
+    fps: Number(currentFps.toFixed(1)),
+    quality: settings.quality,
+    dpr: Number(currentDpr.toFixed(2)),
+    worldUpdateMs: Number(worldUpdateMs.toFixed(2)),
+    cpuRenderMs: Number(cpuRenderMs.toFixed(2)),
+    postFxMs: Number(postFxMs.toFixed(2)),
+    totalFrameMs: Number((worldUpdateMs + cpuRenderMs).toFixed(2)),
+    tier: world.perfTier,
+    postFxActive: Boolean(postFx && shouldUsePostFx())
+  };
   // Keep music ticking gently even while paused or orbiting the garage after audio unlock!
   if (state === 'title' || state === 'paused' || state === 'finished') {
     audio.update({ dt: rawDt, active: false, rpm: 1450, throttle: 0, speedMs: 0, slip: 0, boostActive: 0, shiftCut: false, scrape: 0 });

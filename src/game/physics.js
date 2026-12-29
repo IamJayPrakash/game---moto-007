@@ -86,7 +86,7 @@ export class BikePhysics {
     }
   }
 
-  step(dt, input, transmission = 'auto') {
+  step(dt, input, transmission = 'auto', wetGrip = 1.0) {
     const spec = this.spec;
     const sample = this.route.sample(this.s, this.sampleBuf);
 
@@ -182,16 +182,18 @@ export class BikePhysics {
     const steerScale = Math.min(1, Math.abs(this.speed) / 7.5);
     const targetLean = steerIn * maxLeanRad * (0.35 + 0.65 * steerScale) * (drift ? 1.06 : 1.0);
 
-    // Crisp spring-damper lean transition (counter-steering feel!)
-    const stiffness = (this.speed > 20 ? 36 : 28) * spec.turnRate;
-    const damping = 10.5 * (spec.stability || 1.0);
+    // Crisp spring-damper lean transition with stronger high-speed self-centering damping
+    const isReleasing = Math.abs(steerIn) < 0.08;
+    const speedStab = 1 + Math.min(0.65, Math.abs(this.speed) / 110);
+    const stiffness = (this.speed > 20 ? 34 : 28) * spec.turnRate * (isReleasing ? 1.18 : 1.0);
+    const damping = (isReleasing ? 13.8 : 11.2) * (spec.stability || 1.0) * speedStab;
     const leanAcc = (targetLean - this.lean) * stiffness - this.leanVel * damping;
     this.leanVel += leanAcc * dt;
     this.lean += this.leanVel * dt;
     this.lean = Math.max(-maxLeanRad * 1.08, Math.min(maxLeanRad * 1.08, this.lean));
 
     // Visual handlebar counter-steer wobble at turn-in
-    this.steerVis += ((steerIn * 0.75 - this.leanVel * 0.14) - this.steerVis) * Math.min(1, dt * 14);
+    this.steerVis += ((steerIn * 0.72 - this.leanVel * 0.12) - this.steerVis) * Math.min(1, dt * 14);
 
     // Turning rate: bikes lean into curves, 3/4-wheelers (buggy, auto, carriage, sidecar) steer crisply with gentle body roll!
     const signSpd = this.speed >= -0.1 ? 1 : -1;
@@ -200,7 +202,8 @@ export class BikePhysics {
     const turnAngle = isMultiWheel
       ? steerIn * 0.88 * (0.35 + 0.65 * steerScale) * (drift ? 1.10 : 1.0)
       : this.lean;
-    const highSpeedTurn = (Math.tan(turnAngle) * 1.18 * spec.grip) / Math.max(absSpd, 10.5) * absSpd * 0.095;
+    const effGrip = spec.grip * wetGrip;
+    const highSpeedTurn = (Math.tan(turnAngle) * 1.18 * effGrip) / Math.max(absSpd, 10.5) * absSpd * 0.24;
     const lowSpeedTurn = steerIn * 1.65 * Math.min(1, absSpd / 6) * Math.max(0, 1 - absSpd / 28);
     let yawRate = (highSpeedTurn + lowSpeedTurn * 0.7) * (drift ? 1.38 : 1.0) * signSpd;
 
@@ -237,24 +240,33 @@ export class BikePhysics {
       this.finished = true;
     }
 
-    // Road boundaries & forgiving auto-gliding guardrail deflection
+    // Smooth rail-slide guardrail deflection (ZERO high-speed ping-pong bounce across the road!)
     const shoulder = ROAD_HALF_WIDTH - 0.15;
     const wall = ROAD_HALF_WIDTH + 0.50;
     this.offRoad = Math.abs(this.d) > shoulder;
     this.autoRecovered = false;
 
+    const slideBackYaw = Math.max(0.025, 0.058 - Math.min(0.026, absSpd / 4200));
     if (this.d > wall) {
-      this.d = wall - 0.12;
-      this.yawRel = Math.max(0.16, this.yawRel * 0.5 + 0.14);
-      this.speed = Math.max(0, this.speed * Math.max(0.88, 1 - dt * 1.2));
-      this.lean *= 0.72;
-      this.scrapeIntensity = Math.min(1, Math.max(0.25, this.speed / 28));
+      this.d = wall - 0.04;
+      // Align vehicle smoothly parallel to the road (gentle inward release if steering away!)
+      const targetYaw = steerIn < -0.1 ? Math.max(0.075, slideBackYaw + 0.045) : slideBackYaw;
+      if (this.yawRel < targetYaw) this.yawRel += (targetYaw - this.yawRel) * Math.min(1, dt * 18);
+      else this.yawRel *= Math.max(0, 1 - dt * 10);
+      this.speed = Math.max(0, this.speed * Math.max(0.95, 1 - dt * 0.28));
+      // Only damp lean/velocity pushing INTO the rail — never fight the rider steering away!
+      if (this.lean > 0) this.lean *= Math.max(0, 1 - dt * 12);
+      if (this.leanVel > 0) this.leanVel *= 0.2;
+      this.scrapeIntensity = Math.min(1, Math.max(0.25, this.speed / 30));
     } else if (this.d < -wall) {
-      this.d = -wall + 0.12;
-      this.yawRel = Math.min(-0.16, this.yawRel * 0.5 - 0.14);
-      this.speed = Math.max(0, this.speed * Math.max(0.88, 1 - dt * 1.2));
-      this.lean *= 0.72;
-      this.scrapeIntensity = Math.min(1, Math.max(0.25, this.speed / 28));
+      this.d = -wall + 0.04;
+      const targetYaw = steerIn > 0.1 ? -Math.max(0.075, slideBackYaw + 0.045) : -slideBackYaw;
+      if (this.yawRel > targetYaw) this.yawRel += (targetYaw - this.yawRel) * Math.min(1, dt * 18);
+      else this.yawRel *= Math.max(0, 1 - dt * 10);
+      this.speed = Math.max(0, this.speed * Math.max(0.95, 1 - dt * 0.28));
+      if (this.lean < 0) this.lean *= Math.max(0, 1 - dt * 12);
+      if (this.leanVel < 0) this.leanVel *= 0.2;
+      this.scrapeIntensity = Math.min(1, Math.max(0.25, this.speed / 30));
     }
 
     // Auto-fix stuck detector: if trapped near edge with low speed while pressing input -> auto-recover!

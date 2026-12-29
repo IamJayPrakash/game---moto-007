@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createContactShadowTexture, createGlowTexture } from '../world/textures.js';
+import { createContactShadowTexture, createGlowTexture, createPanelPBRTextures } from '../world/textures.js';
 
 const _glbCache = new Map();
 let _loadersPromise = null;
@@ -4616,8 +4616,14 @@ function createMustangRig(spec, options = {}) {
   };
 }
 
+let _panelPbr = null;
+function getPanelPBR() {
+  if (!_panelPbr) _panelPbr = createPanelPBRTextures();
+  return _panelPbr;
+}
+
 /**
- * Velocity 90 Sci-Fi Hover Bike (46.5 kB Draco .glb + glowing cyan anti-grav bob!)
+ * Velocity 90 Sci-Fi Hover Bike (46.5 kB Draco .glb + painted panel/rivet/soot PBR + cyan anti-grav bob!)
  */
 function createVelocityRig(spec, options = {}) {
   const isLite = Boolean(options.lite);
@@ -4652,10 +4658,18 @@ function createVelocityRig(spec, options = {}) {
 
   loadGlbModel('./models/velocity-90.glb').then((scene) => {
     const clone = scene.clone(true);
+    const pbr = getPanelPBR();
     clone.traverse((n) => {
       if (n.isMesh && n.material && n.material.isMeshStandardMaterial) {
         n.material = n.material.clone();
-        n.material.envMapIntensity = 1.65;
+        n.material.envMapIntensity = 1.75;
+        // Apply painted panel lines, rivets, bare-metal edges & exhaust soot PBR set!
+        n.material.map = pbr.map;
+        n.material.roughnessMap = pbr.roughnessMap;
+        n.material.metalnessMap = pbr.metalnessMap;
+        n.material.bumpMap = pbr.bumpMap;
+        n.material.bumpScale = 0.025;
+        n.material.needsUpdate = true;
       }
     });
     glbGroup.add(clone);

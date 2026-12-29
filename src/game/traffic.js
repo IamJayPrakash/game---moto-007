@@ -262,7 +262,7 @@ export class TrafficManager {
         const pts = (c.oncoming ? 250 : 150) * this.combo;
         this.score += pts;
         bike.boost = Math.min(1, bike.boost + 0.14);
-        callbacks.onNearMiss?.(this.combo, pts, c.oncoming);
+        callbacks.onNearMiss?.(this.combo, pts, c.oncoming, Math.max(-1, Math.min(1, (c.d - bike.d) / 3.5)));
       }
     }
   }

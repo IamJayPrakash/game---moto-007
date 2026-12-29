@@ -676,11 +676,19 @@ export class MotoAudio {
       this.pulseLfoGain.connect(this.engineBus.gain);
       this.pulseLfo.start();
 
-      // Tire scrub / scrape
+      // Tire scrub / scrape with real 3D stereo panning (left rail -> left ear, right rail -> right ear!)
       this.tireSrc = ctx.createBufferSource(); this.tireSrc.buffer = noiseBuf; this.tireSrc.loop = true;
       this.tireFilter = ctx.createBiquadFilter(); this.tireFilter.type = 'bandpass'; this.tireFilter.frequency.value = 1750; this.tireFilter.Q.value = 2.4;
       this.tireGain = ctx.createGain(); this.tireGain.gain.value = 0;
-      this.tireSrc.connect(this.tireFilter); this.tireFilter.connect(this.tireGain); this.tireGain.connect(this.sfxGain);
+      this.tirePanner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      this.tireSrc.connect(this.tireFilter);
+      this.tireFilter.connect(this.tireGain);
+      if (this.tirePanner) {
+        this.tireGain.connect(this.tirePanner);
+        this.tirePanner.connect(this.sfxGain);
+      } else {
+        this.tireGain.connect(this.sfxGain);
+      }
       this.tireSrc.start();
 
       // --- Dual-Tone Italian Sportbike Horn (440 Hz + 554.37 Hz) ---
@@ -1189,7 +1197,7 @@ export class MotoAudio {
     src.start(now, Math.random(), 0.13);
   }
 
-  playWhoosh(intensity = 0.85, oncoming = false) {
+  playWhoosh(intensity = 0.85, oncoming = false, pan = 0) {
     if (!this.initialized || !this.enabled || !this.ctx) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf;
@@ -1201,11 +1209,19 @@ export class MotoAudio {
     g.gain.setValueAtTime(0.01, now);
     g.gain.linearRampToValueAtTime(0.26 * intensity, now + 0.08);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-    src.connect(flt); flt.connect(g); g.connect(this.sfxGain);
+    src.connect(flt); flt.connect(g);
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const p = this.ctx.createStereoPanner();
+      p.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), now);
+      p.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, pan * 0.4)), now + 0.34);
+      g.connect(p); p.connect(this.sfxGain);
+    } else {
+      g.connect(this.sfxGain);
+    }
     src.start(now, Math.random(), 0.38);
   }
 
-  playImpact() {
+  playImpact(pan = 0) {
     if (!this.initialized || !this.enabled || !this.ctx) return;
     const now = this.ctx.currentTime;
     const o = this.ctx.createOscillator(); o.type = 'triangle';
@@ -1214,7 +1230,14 @@ export class MotoAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.42, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-    o.connect(g); g.connect(this.sfxGain);
+    o.connect(g);
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const p = this.ctx.createStereoPanner();
+      p.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), now);
+      g.connect(p); p.connect(this.sfxGain);
+    } else {
+      g.connect(this.sfxGain);
+    }
     o.start(now); o.stop(now + 0.26);
     this.playPop(1.0);
   }
@@ -1423,8 +1446,11 @@ export class MotoAudio {
     }
   }
 
-  update({ dt = 0.016, active, rpm, throttle, speedMs, slip, boostActive, shiftCut, scrape }) {
+  update({ dt = 0.016, active, rpm, throttle, speedMs, slip, boostActive, shiftCut, scrape, pan = 0 }) {
     if (!this.initialized || !this.ctx) return;
+    if (this.tirePanner) {
+      this.tirePanner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), this.ctx.currentTime, 0.04);
+    }
     const now = this.ctx.currentTime;
 
     this._tickMusic(dt);
